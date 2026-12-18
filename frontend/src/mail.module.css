@@ -987,3 +987,20 @@ dialog header {
     animation: none !important;
   }
 }
+.html {
+  display: block;
+  width: 100%;
+  max-width: 800px;
+  height: 120px;
+  margin-top: 16px;
+  border: 0;
+  border-radius: 2px;
+  background: #fff;
+  /* Messages are designed for a light page: in dark mode they sit on a light card. */
+  outline: 10px solid light-dark(#fff0, #fff);
+  outline-offset: 0;
+}
+.empty button {
+  margin: 8px auto 0;
+  border: 1px solid var(--border);
+}

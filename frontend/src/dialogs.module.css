@@ -279,3 +279,43 @@
     font-size: 11px;
   }
 }
+.edit {
+  --field-label: 84px;
+  margin-top: 4px;
+}
+.edit > strong {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.criteria select {
+  height: 28px;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  background: none;
+  color: var(--text);
+}
+.criteria label:has(textarea) {
+  height: auto;
+  padding-block: 7px;
+}
+.criteria textarea {
+  min-height: 66px;
+  resize: vertical;
+  outline: none;
+  color: var(--text);
+}
+.criteria input[type='color'] {
+  width: 44px;
+  height: 24px;
+  padding: 0;
+}
+.edit [role='alert'] {
+  display: block;
+  margin-top: 8px;
+  color: light-dark(#c4314b, #ff8a9c);
+}
+.edit footer span {
+  flex: 1;
+}

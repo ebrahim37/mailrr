@@ -1,0 +1,53 @@
+# Mailrr configuration. Every value can be overridden through the environment (see README.md).
+logger:
+  enable: true
+  pretty_backtrace: true
+  level: <%= get_env(name="LOG_LEVEL", default="info") %>
+  format: compact
+
+server:
+  port: <%= get_env(name="PORT", default="5150") %>
+  binding: <%= get_env(name="BINDING", default="127.0.0.1") %>
+  host: <%= get_env(name="MAILRR_BASE_URL", default="http://localhost:5173") %>
+  middlewares:
+    limit_payload:
+      body_limit: 30mb
+    forgery_protection:
+      enable: true
+      mode: header
+    # Unknown paths go to the single-page app (static fallback), not Loco's not-found page.
+    fallback:
+      enable: false
+    static:
+      enable: true
+      must_exist: false
+      folder:
+        uri: "/"
+        path: <%= get_env(name="MAILRR_FRONTEND", default="../frontend/dist") %>
+      fallback: <%= get_env(name="MAILRR_FRONTEND", default="../frontend/dist") %>/index.html
+
+# Mailrr's background work (sync, outbox) runs as in-process tasks; no external queue.
+workers:
+  mode: BackgroundAsync
+
+database:
+  uri: sqlite://<%= get_env(name="MAILRR_DATA", default="data") %>/mailrr.sqlite?mode=rwc
+  enable_logging: false
+  connect_timeout: 5000
+  idle_timeout: 600000
+  min_connections: 1
+  max_connections: 8
+  auto_migrate: true
+  dangerously_truncate: false
+  dangerously_recreate: false
+
+settings:
+  data: <%= get_env(name="MAILRR_DATA", default="data") %>
+  base_url: <%= get_env(name="MAILRR_BASE_URL", default="http://localhost:5173") %>
+  secret_key: "<%= get_env(name="MAILRR_SECRET_KEY", default="") %>"
+  undo_seconds: <%= get_env(name="MAILRR_UNDO_SECONDS", default="10") %>
+  body_days: <%= get_env(name="MAILRR_BODY_DAYS", default="90") %>
+  ntfy_url: "<%= get_env(name="MAILRR_NTFY_URL", default="https://ntfy.sh") %>"
+  ntfy_topic: "<%= get_env(name="MAILRR_NTFY_TOPIC", default="") %>"
+  ntfy_token: "<%= get_env(name="MAILRR_NTFY_TOKEN", default="") %>"
+  ntfy_content: <%= get_env(name="MAILRR_NTFY_CONTENT", default="subject") %>

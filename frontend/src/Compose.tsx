@@ -1,21 +1,22 @@
 import { useState, useEffect, useRef } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
+import Image from '@tiptap/extension-image'
 import * as I from 'lucide-react'
-import { messages, accounts, aliases, identities } from './messages'
+import { api, type Attachment, type Identity } from './api'
 import { Action, Schedule } from './Dialogs'
-import type { Message } from './messages'
 import type { Draft } from './main'
 import s from './compose.module.css'
 import ui from './mail.module.css'
 
-const contacts = messages.filter((m) => m.name !== 'Me')
+type Contact = { name: string; email: string }
 type Props = {
   draft: Draft
+  identities: Identity[]
   mini: boolean
   minimize: () => void
   close: () => void
-  send: (scheduled?: Message) => void
+  send: (later: boolean) => void
 }
 function Recipient({
   label,
@@ -29,9 +30,19 @@ function Recipient({
   const [focus, setFocus] = useState(false)
   const [active, highlight] = useState(0)
   const last = value.split(/[,;]/).at(-1)!.trim().toLowerCase()
-  const matches = contacts
-    .filter((c) => last && c.email !== last && (c.name + ' ' + c.email).toLowerCase().includes(last))
-    .slice(0, 4)
+  const [matches, suggest] = useState<Contact[]>([])
+  useEffect(() => {
+    if (!last) return suggest([])
+    const timer = setTimeout(
+      () =>
+        api<Contact[]>('contacts?q=' + encodeURIComponent(last)).then(
+          (found) => suggest(found.filter((c) => c.email !== last)),
+          () => suggest([]),
+        ),
+      150,
+    )
+    return () => clearTimeout(timer)
+  }, [last])
   function choose(email: string) {
     change(
       value.slice(0, Math.max(value.lastIndexOf(','), value.lastIndexOf(';')) + 1).trim() +
@@ -83,13 +94,13 @@ function Recipient({
           {matches.map((m, i) => (
             <button
               role="option"
-              key={m.id}
+              key={m.email}
               id={label + i}
               aria-selected={i === active}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(m.email)}
             >
-              {m.name}
+              {m.name || m.email}
               <small>{m.email}</small>
             </button>
           ))}
@@ -98,35 +109,23 @@ function Recipient({
     </div>
   )
 }
-export default function Compose({ draft: { mode, message: m }, mini, minimize, close, send }: Props) {
-  const forward = mode === 'Forward'
-  const editing = mode === 'Edit draft'
-  const initial =
-    editing && m
-      ? m.account < 0
-        ? m.identity || aliases.sayhi
-        : m.email
-      : m?.folder && m.folder !== 'university'
-        ? aliases[m.folder]
-        : accounts[m?.account || 0]
-  const [identity, setIdentity] = useState(initial)
-  const [local, setLocal] = useState((editing && m ? m.email : initial).split('@')[0])
-  const custom = identity.endsWith('@ebra.dev')
-  const email = custom ? local + '@ebra.dev' : identity
-  const [name, rename] = useState(editing && m ? m.name : 'Ebrahim')
-  const [to, setTo] = useState(editing ? m?.to || '' : m && !forward ? m.email : '')
-  const [cc, setCc] = useState(mode === 'Reply all' || editing ? m?.cc || '' : '')
-  const [bcc, setBcc] = useState('')
-  const [copy, show] = useState(!!cc)
-  const [subject, title] = useState(
-    editing && m ? m.subject : m ? (forward ? 'Fwd: ' : 'Re: ') + m.subject : '',
-  )
-  const [files, attach] = useState<string[]>(forward || editing ? m?.files || [] : [])
-  const [signature, sign] = useState(false)
+export default function Compose({ draft: { mode, data }, identities, mini, minimize, close, send }: Props) {
+  const [identity, setIdentity] = useState<number | undefined>(data.identity_id ?? identities[0]?.id)
+  const sender = identities.find((i) => i.id === identity)
+  const custom = sender?.kind === 'resend'
+  const [local, setLocal] = useState((data.from_email || sender?.email || '').split('@')[0])
+  const email = custom ? local + '@' + sender.domain : sender?.email || ''
+  const [name, rename] = useState(data.from_name || sender?.name || '')
+  const [to, setTo] = useState(data.to)
+  const [cc, setCc] = useState(data.cc)
+  const [bcc, setBcc] = useState(data.bcc)
+  const [copy, show] = useState(!!(cc || bcc))
+  const [subject, title] = useState(data.subject)
+  const [html, setHtml] = useState(data.html)
+  const [files, attach] = useState<Attachment[]>(data.attachments)
+  const [signature, sign] = useState(!!data.signed)
   const [large, expand] = useState(false)
   const [tab, switchTab] = useState('Write')
-  const [source, edit] = useState('')
-  const [saving, save] = useState(0)
   const [error, warn] = useState('')
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -144,48 +143,75 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
   }, [])
   const [schedule, pick] = useState(false)
   const file = useRef<HTMLInputElement>(null)
-  const dirty = () => save(Date.now())
-  const editor = useEditor({
-    extensions: [StarterKit.configure({ link: false })],
-    editorProps: { attributes: { 'aria-label': 'Message body', role: 'textbox' } },
-    onUpdate: dirty,
-    onCreate: ({ editor }) => {
-      if (editing && m)
-        editor.commands.insertContent({
-          type: 'paragraph',
-          content: m.body ? [{ type: 'text', text: m.body }] : [],
-        })
-      if (forward && m)
-        editor.commands.insertContent({
-          type: 'blockquote',
-          content: [{ type: 'paragraph', content: [{ type: 'text', text: m.name + ' wrote: ' + m.body }] }],
-        })
-    },
-  })
-  useEffect(() => {
-    if (saving) {
-      const t = setTimeout(() => save(0), 800)
-      return () => clearTimeout(t)
+  // Uploads files to the draft; pasted or dropped images are placed inline in the text.
+  async function upload(list: File[], inline = false) {
+    const form = new FormData()
+    for (const f of list) form.append('file', f)
+    try {
+      const added = await api<Attachment[]>('drafts/' + data.id + '/attachments', 'POST', form)
+      attach((old) => [...old, ...added])
+      if (inline) for (const a of added) editor?.chain().focus().setImage({ src: a.url, alt: a.name }).run()
+    } catch (e) {
+      warn((e as Error).message)
     }
-  }, [saving])
+  }
+  const images = (list?: FileList | null) => Array.from(list || []).filter((f) => f.type.startsWith('image/'))
+  const editor = useEditor({
+    extensions: [StarterKit.configure({ link: false }), Image],
+    content: data.html,
+    autofocus: data.to ? 'start' : false,
+    editorProps: {
+      attributes: { 'aria-label': 'Message body', role: 'textbox' },
+      handlePaste: (_, e) => !!images(e.clipboardData?.files).length && (upload(images(e.clipboardData?.files), true), true),
+      handleDrop: (_, e) => !!images(e.dataTransfer?.files).length && (upload(images(e.dataTransfer?.files), true), true),
+    },
+    onUpdate: ({ editor }) => setHtml(editor.getHTML()),
+  })
+  // Saved shortly after each change. Raw HTML is stored exactly as typed.
+  const fields = { identity_id: identity, from_name: name, from_email: email, to, cc, bcc, subject, html, signed: signature }
+  const json = JSON.stringify(fields)
+  const saved = useRef(json)
+  const [saving, save] = useState(false)
+  async function flush() {
+    if (json !== saved.current) await api('drafts/' + data.id, 'PUT', fields)
+    saved.current = json
+    save(false)
+  }
+  useEffect(() => {
+    if (json === saved.current) return
+    save(true)
+    const t = setTimeout(() => flush().catch((e: Error) => warn(e.message)), 800)
+    return () => clearTimeout(t)
+  }, [json])
   function changeTab(next: string) {
-    if (tab === 'Write') edit(editor?.getHTML() || '')
-    if (next === 'Write') editor?.commands.setContent(source)
+    if (next === 'Write') editor?.commands.setContent(html, { emitUpdate: false })
     switchTab(next)
   }
-  function deliver(later = false) {
+  async function deliver(at?: number) {
+    try {
+      await flush()
+      await api('drafts/' + data.id + '/send', 'POST', at ? { at } : {})
+      send(!!at)
+    } catch (e) {
+      warn((e as Error).message)
+    }
+  }
+  function check(later = false) {
     const addresses = (to + ',' + cc + ',' + bcc)
       .split(/[,;]/)
       .map((v) => v.trim())
       .filter(Boolean)
-    if (!to.trim() || !addresses.length || addresses.some((a) => !/^\S+@[^@\s]+\.\S+$/.test(a)))
+    if (!sender) return warn('Add a sending identity in Settings.')
+    if (!to.trim() || !addresses.length || addresses.some((a) => !/^(.*<)?\S+@[^@\s]+\.[^\s>]+>?$/.test(a)))
       return warn('Enter valid recipients separated by commas.')
     if (custom && !/^[\w.+-]+$/.test(local)) return warn('Check the sender address.')
     warn('')
     if (later) pick(true)
-    else send()
+    else deliver()
   }
-  const sig = signature ? '—\n' + name + '\n' + email : ''
+  const sig = signature && sender?.signature ? '-- \n' + sender.signature.replace(/<[^>]+>/g, '') : ''
+  const empty = !to && !cc && !bcc && !subject && !files.length && !editor?.getText().trim()
+  const discard = () => api('drafts/' + data.id, 'DELETE').then(close, (e: Error) => warn(e.message))
   const formats = [
     [I.Bold, 'Bold', 'toggleBold'],
     [I.Italic, 'Italic', 'toggleItalic'],
@@ -202,7 +228,6 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
       data-mini={mini}
       role="dialog"
       aria-label={mode}
-      onChangeCapture={dirty}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !schedule) minimize()
       }}
@@ -222,7 +247,7 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
         >
           {large ? <I.Minimize2 /> : <I.Maximize2 />}
         </button>
-        <button aria-label="Close compose" onClick={close}>
+        <button aria-label="Close compose" onClick={() => (empty ? discard() : flush().then(close, close))}>
           <I.X />
         </button>
       </header>
@@ -233,16 +258,20 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
           <span className={ui.select}>
             <select
               aria-label="Sending identity"
-              defaultValue={identity}
+              value={identity ?? ''}
               onChange={(e) => {
-                setIdentity(e.target.value)
-                setLocal(e.target.value.split('@')[0])
-                rename('Ebrahim')
+                const next = identities.find((i) => i.id === Number(e.target.value))
+                setIdentity(next?.id)
+                setLocal(next?.email.split('@')[0] || '')
+                rename(next?.name || '')
                 sign(false)
               }}
             >
+              {!identities.length && <option value="">No sending identity</option>}
               {identities.map((a) => (
-                <option key={a}>{a}</option>
+                <option key={a.id} value={a.id}>
+                  {a.email}
+                </option>
               ))}
             </select>
             <I.ChevronDown />
@@ -254,11 +283,11 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
             <div className={s.local}>
               <input
                 style={{ flex: 'none', width: Math.max(6, Math.min(20, local.length + 1)) + 'ch' }}
-                aria-label="Address before @ebra.dev"
+                aria-label={'Address before @' + sender.domain}
                 value={local}
                 onChange={(e) => setLocal(e.target.value)}
               />
-              @ebra.dev
+              @{sender.domain}
             </div>
           </div>
         )}
@@ -315,29 +344,40 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
           {tab === 'Write' ? (
             <EditorContent className={s.writing} editor={editor} />
           ) : tab === 'HTML' ? (
-            <textarea aria-label="HTML source" value={source} onChange={(e) => edit(e.target.value)} />
+            <textarea aria-label="HTML source" value={html} onChange={(e) => setHtml(e.target.value)} />
           ) : (
             <iframe
               sandbox=""
               title="Preview"
               srcDoc={
-                '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:"><style>body{font:15px/1.5 sans-serif}</style>' +
-                source
+                '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src * data:"><style>body{font:15px/1.5 sans-serif}img{max-width:100%}</style>' +
+                html
               }
             />
           )}
           {sig && <div className={s.sig}>{sig}</div>}
         </div>
-        {files.map((f, i) => (
-          <button key={i} onClick={() => attach(files.filter((_, k) => i !== k))}>
-            {f}
-            <I.X />
-          </button>
-        ))}
+        {files
+          .filter((f) => !html.includes('"' + f.url + '"'))
+          .map((f) => (
+            <button
+              key={f.id}
+              aria-label={'Remove ' + f.name}
+              onClick={() =>
+                api('attachments/' + f.id, 'DELETE').then(
+                  () => attach(files.filter((k) => k.id !== f.id)),
+                  (e: Error) => warn(e.message),
+                )
+              }
+            >
+              {f.name}
+              <I.X />
+            </button>
+          ))}
       </div>
       {error && <div role="alert">{error}</div>}
       <footer>
-        <button className={ui.primary} onClick={() => deliver()}>
+        <button className={ui.primary} onClick={() => check()}>
           <I.Send />
           Send
         </button>
@@ -345,7 +385,7 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
           className={ui.primary}
           icon={I.ChevronDown}
           label="Schedule send"
-          onClick={() => deliver(true)}
+          onClick={() => check(true)}
         />
         <input
           hidden
@@ -353,7 +393,7 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
           ref={file}
           type="file"
           onChange={(e) => {
-            attach([...files, ...Array.from(e.target.files || [], (f) => f.name)])
+            upload(Array.from(e.target.files || []))
             e.target.value = ''
           }}
         />
@@ -366,30 +406,14 @@ export default function Compose({ draft: { mode, message: m }, mini, minimize, c
         />
         <span />
         <small role="status">{saving ? 'Saving…' : 'Draft saved'}</small>
-        <Action icon={I.Trash2} label="Discard draft" onClick={close} />
+        <Action icon={I.Trash2} label="Discard draft" onClick={discard} />
       </footer>
       {schedule && (
         <Schedule
           close={() => pick(false)}
           choose={(date) => {
             pick(false)
-            if (tab !== 'Write') editor?.commands.setContent(source)
-            const body = editor?.getText()
-            send({
-              id: editing && m ? m.id : 'scheduled-' + Date.now(),
-              name: name || 'Me',
-              email,
-              identity,
-              to,
-              cc,
-              subject: subject || '(No subject)',
-              body: (body || '') + '\n' + sig,
-              scheduled: date,
-              account: accounts.indexOf(identity),
-              box: 'Sent',
-              time: date,
-              files: files.length ? files : undefined,
-            })
+            deliver(date.getTime())
           }}
         />
       )}
