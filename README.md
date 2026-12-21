@@ -194,3 +194,7 @@ All state lives in the data directory: `mailrr.sqlite` and `secret.key`.
 - **Remote images:** They load by default, so senders can tell when a message was opened.
 - **Uncertain SMTP outcomes:** When a server accepts the connection but the outcome of a send is unclear, the message is marked failed instead of being retried, so it is never sent twice. Check the recipient's copy before sending it again.
 - **Resend:** Not yet tested against the live Resend API in development. Resend sending uses idempotency keys.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
