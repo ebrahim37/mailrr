@@ -1,9 +1,0 @@
-**/node_modules
-**/dist
-**/target
-**/data
-.git
-.pnpm-store
-.playwright-cli
-*.sqlite*
-.env

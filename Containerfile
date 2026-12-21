@@ -1,34 +1,16 @@
-# Mailrr: one process serving the web app and its API. Build with
-#   podman build -t mailrr .
-# and see README.md for running it.
+# the Mailrr image, built by ./build.sh --container from backend/objects/image, which it fills with the
+# compiled server and the built web app
 
-# 1. Web app
-FROM docker.io/library/node:26-slim AS web
-RUN npm install --global pnpm@12
-WORKDIR /src
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
-COPY frontend/ ./
-RUN pnpm build
-
-# 2. Server
-FROM docker.io/library/rust:1-slim AS server
-WORKDIR /src
-COPY backend/ ./
-RUN cargo build --release --locked
-
-# 3. Runtime: the binary, its configuration, the built web app and CA certificates.
-FROM docker.io/library/debian:trixie-slim
-RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --home-dir /data mailrr \
-    && mkdir /data && chown mailrr /data
+FROM gcr.io/distroless/static-debian13:nonroot
+ARG TARGETARCH
 WORKDIR /app
-COPY --from=server /src/target/release/mailrr /usr/local/bin/mailrr
-COPY backend/config/production.yaml config/production.yaml
-COPY --from=web /src/dist frontend
-ENV LOCO_ENV=production MAILRR_DATA=/data MAILRR_FRONTEND=/app/frontend PORT=5150
-USER mailrr
+COPY $TARGETARCH/mailrr /usr/local/bin/mailrr
+COPY app ./
+# creates /data, owned by the nonroot user so that a new volume mounted there is writable
+COPY --chown=nonroot:nonroot empty /data
+ENV LOCO_ENV=production BINDING=0.0.0.0 PORT=5150 MAILRR_BASE_URL=http://localhost:5150 \
+	MAILRR_DATA=/data MAILRR_FRONTEND=/app/frontend
 VOLUME /data
 EXPOSE 5150
-CMD ["mailrr", "start"]
+ENTRYPOINT ["mailrr"]
+CMD ["start"]

@@ -11,24 +11,28 @@ Mailrr is a self-hosted email client for one person with several mailboxes. It s
 
 ## Development
 
-You need Rust (stable), Node 22 or later, and pnpm.
+You need Rust (stable) and Node 22 or later.
 
 ```sh
 # API and sync on http://127.0.0.1:5150 (data goes to backend/data)
-cd backend && cargo loco start
+cd backend && cargo run start
 
-# Web app with hot reload on http://127.0.0.1:5173 (proxies /api to 5150)
-cd frontend && pnpm install && pnpm dev
+# web app with hot reload on http://localhost:5173 (proxies /api to 5150)
+cd frontend && npm ci --ignore-scripts && npm run dev
 ```
 
-`cargo loco start` also serves `frontend/dist` after `pnpm build`, so http://127.0.0.1:5150 works without Vite.
+To open the web app from another device, start it with `npm run dev -- --host 100.x.y.z` and start the server with `MAILRR_BASE_URL=http://100.x.y.z:5173`.
+
+`cargo run start` also serves `frontend/dist` after `npm run build`, so http://127.0.0.1:5150 works without Vite.
 
 ### Checks
 
 ```sh
-cd backend && cargo fmt --check && cargo clippy --all-targets && cargo test
-cd frontend && pnpm build   # runs tsc, then vite build
+./build.sh --test           # server: lints and tests
+cd frontend && npm run build   # runs tsc, then vite build
 ```
+
+Compiled code goes to `backend/objects/`, which is safe to delete.
 
 ### Testing against throwaway servers
 
@@ -64,22 +68,27 @@ Search accepts these operators, and Advanced search writes them for you:
 
 ## Configuration
 
-Everything is set through environment variables. Defaults are in `backend/config/*.yaml`.
+Everything is set through environment variables.
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `MAILRR_DATA` | `data` | Directory for `mailrr.sqlite` and `secret.key` |
-| `MAILRR_BASE_URL` | `http://localhost:5150` | The URL you open Mailrr at. Its host is allowed, and notifications link to it. |
-| `MAILRR_SECRET_KEY` | (generated) | Base64 of 32 bytes. Encrypts stored passwords and API keys. Without it, Mailrr creates `secret.key` in the data directory. |
+| `MAILRR_BASE_URL` | `http://localhost:5173` (dev), `http://localhost:5150` (container) | The URL you open Mailrr at. Its host is allowed, and notifications link to it. |
+| `MAILRR_SECRET_KEY` | (generated) | Base64 of 32 bytes. Encrypts stored passwords and API keys. Make one with `openssl rand -base64 32`. Without it, Mailrr creates `secret.key` in the data directory. |
 | `PORT` / `BINDING` | `5150` / `127.0.0.1` (dev), `0.0.0.0` (container) | Listening address |
 | `MAILRR_FRONTEND` | `../frontend/dist` (dev), `/app/frontend` (container) | Built web app |
 | `MAILRR_UNDO_SECONDS` | `10` | Undo-send delay |
-| `MAILRR_BODY_DAYS` | `90` | Message bodies newer than this are downloaded during sync. Older ones are fetched when opened. |
+| `MAILRR_BODY_DAYS` | `90` | Message bodies newer than this many days are downloaded during sync. Older ones are fetched when opened. `0` downloads all. |
+| `MAILRR_BODY_MAX_MB` | `100` | Messages up to this size, attachments included, are downloaded during sync. Larger ones are fetched when opened. |
+| `MAILRR_SEND_MAX_MB` | `25` | Total size of the attachments one sent message can have. Your provider's own limit may be lower (iCloud: 20). |
 | `MAILRR_NTFY_TOPIC` | (empty: off) | ntfy topic. Choose an unguessable name. |
 | `MAILRR_NTFY_URL` | `https://ntfy.sh` | ntfy server |
 | `MAILRR_NTFY_TOKEN` | (empty) | ntfy access token |
 | `MAILRR_NTFY_CONTENT` | `subject` | Content level, see below |
-| `LOG_LEVEL` | `info` | Server log level |
+| `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
+| `SSL_CERT_FILE` | (system) | CA certificates to trust instead of the system's, for a mail server with a private CA |
+
+The defaults and the settings without a variable are compiled in, from `backend/src/config.rs`. There is no configuration file. The container's own defaults are set in the `Containerfile`.
 
 `MAILRR_NTFY_CONTENT` controls how much of the message a notification shows:
 
@@ -92,18 +101,47 @@ Everything is set through environment variables. Defaults are in `backend/config
 
 Notifications go out only for new unread inbox mail. They are skipped during an account's first sync, and each can be turned off per account. A tap opens the message.
 
+## Building
+
+```sh
+./build.sh               # static binaries for x86-64 and arm64
+./build.sh --x86         # only one of them (or --arm)
+./build.sh --container   # also the image localhost/mailrr for both (add --x86 or --arm for one)
+```
+
+This needs only podman. Binaries go to `backend/objects/target-x86/x86_64-unknown-linux-musl/release/mailrr` and `backend/objects/target-arm/aarch64-unknown-linux-musl/release/mailrr`. `backend/objects/` also caches the toolchain, crates and compiled code, so later builds only recompile what changed.
+
+The image is a manifest list: one name that gives each machine its own architecture. To upload it:
+
+```sh
+podman login ghcr.io
+podman manifest push --all localhost/mailrr docker://ghcr.io/YOU/mailrr:latest
+```
+
+Docker Hub works the same way with `docker.io`.
+
+### Running the binary directly
+
+The binary only needs the built web app (`cd frontend && npm run build`):
+
+```sh
+MAILRR_FRONTEND=frontend/dist MAILRR_DATA=/path/to/data \
+  MAILRR_BASE_URL=http://localhost:5150 \
+  backend/objects/target-x86/x86_64-unknown-linux-musl/release/mailrr start
+```
+
 ## Container
 
 ```sh
-podman build -t mailrr .
+./build.sh --container
 podman run -d --name mailrr -p 127.0.0.1:5150:5150 \
   -v mailrr-data:/data \
   -e MAILRR_BASE_URL=http://mailrr.your-tailnet.ts.net:5150 \
   -e MAILRR_NTFY_TOPIC=… \
-  mailrr
+  localhost/mailrr
 ```
 
-Publish the port only where it is needed: on localhost, or on your Tailscale address (`-p 100.x.y.z:5150:5150`). The container runs as an unprivileged user and keeps all state in `/data`.
+Publish the port only where it is needed: on localhost, or on your Tailscale address (`-p 100.x.y.z:5150:5150`). The image is distroless (no shell or package manager), runs as an unprivileged user and keeps all state in `/data`.
 
 For systemd, save this as `~/.config/containers/systemd/mailrr.container` and run `systemctl --user daemon-reload && systemctl --user start mailrr`:
 
@@ -121,6 +159,17 @@ Restart=always
 WantedBy=default.target
 ```
 
+### Behind a reverse proxy
+
+- Set `MAILRR_BASE_URL` to the address you open in the browser, and pass the original `Host` header on. Mailrr answers other hosts with 421.
+- Allow request bodies a little over `MAILRR_SEND_MAX_MB`, for attachments.
+- Do not buffer `/api/events`, which pushes live updates to the page.
+- Compression and cache headers are already handled for the web app's files.
+
+### Updating
+
+Build or pull the new image and recreate the container with the same volume. The database is migrated on startup, so take a backup first.
+
 ## Backup
 
 All state lives in the data directory: `mailrr.sqlite` and `secret.key`.
@@ -132,6 +181,7 @@ All state lives in the data directory: `mailrr.sqlite` and `secret.key`.
   sqlite3 /path/to/data/mailrr.sqlite ".backup mailrr-backup.sqlite"
   ```
 
+- **Size:** Messages are stored compressed, attachments included. `MAILRR_BODY_DAYS` and `MAILRR_BODY_MAX_MB` decide how much is kept.
 - **Mail itself:** Received mail stays on your IMAP servers and syncs back if the database is lost. Drafts, scheduled mail, Resend-sent mail and local settings exist only in Mailrr.
 
 ## Limitations
@@ -140,8 +190,7 @@ All state lives in the data directory: `mailrr.sqlite` and `secret.key`.
 - **Drafts:** Drafts stay in Mailrr and do not sync to the server's Drafts folder.
 - **Push:** It needs IMAP IDLE. Servers without IDLE are checked every 5 minutes.
 - **Conversations:** They use provider thread IDs (Gmail) or `References`/`In-Reply-To`, never subjects.
-- **Message bodies:** Bodies larger than 2 MiB, or older than `MAILRR_BODY_DAYS`, download when first opened, which needs the server to be reachable.
+- **Message bodies:** Messages older than `MAILRR_BODY_DAYS`, or larger than `MAILRR_BODY_MAX_MB`, download when first opened, which needs the server to be reachable. Only downloaded bodies are full-text searchable. The limits apply to newly synced mail, so set them before the first sync.
 - **Remote images:** They load by default, so senders can tell when a message was opened.
 - **Uncertain SMTP outcomes:** When a server accepts the connection but the outcome of a send is unclear, the message is marked failed instead of being retried, so it is never sent twice. Check the recipient's copy before sending it again.
 - **Resend:** Not yet tested against the live Resend API in development. Resend sending uses idempotency keys.
-- **Contacts:** Learned from mail you send and receive. There is no address book import.

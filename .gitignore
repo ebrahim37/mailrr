@@ -1,8 +1,4 @@
-node_modules
-dist
-.playwright-cli
-target
-data
-*.sqlite*
-.env
-.pnpm-store
+.pnpm-store/
+
+.claude/
+.agents

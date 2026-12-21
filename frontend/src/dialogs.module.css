@@ -1,321 +1,330 @@
 .modal {
-  width: min(450px, 94vw);
-  max-height: 90dvh;
-  padding: 0;
-  overscroll-behavior: none;
-  color: var(--text);
-  border-radius: 13px;
+	width: min(450px, 94vw);
+	max-height: 90dvh;
+	padding: 0;
+	overscroll-behavior: none;
+	color: var(--text);
+	border-radius: 13px;
 }
 .surface {
-  padding: 0 20px 18px;
+	padding: 0 20px 18px;
 }
 .modal::backdrop {
-  background: #10102155;
+	background: #10102155;
 }
 .modal header {
-  font-size: 16px;
-  letter-spacing: -0.03em;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 14px;
+	font-size: 16px;
+	letter-spacing: -0.03em;
+	border-bottom: 1px solid var(--line);
+	margin-bottom: 14px;
 }
 .modal footer,
 .content > *,
 .tabs,
 .modal label,
 .preset {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
 }
 .modal input[type='datetime-local'],
 .keywords,
 .modal select {
-  height: 35px;
-  border: 1px solid var(--border);
-  border-radius: var(--r);
-  padding: 0 9px;
-  background: var(--bg);
-  box-shadow: var(--shadow);
-  min-width: 0;
-  max-width: 100%;
+	height: 35px;
+	border: 1px solid var(--border);
+	border-radius: var(--r);
+	padding: 0 9px;
+	background: var(--bg);
+	box-shadow: var(--shadow);
+	min-width: 0;
+	max-width: 100%;
 }
 .keywords,
 .criteria label,
 .scope label {
-  color: var(--muted);
+	color: var(--muted);
 }
 .keywords input {
-  flex: 1;
-  height: 100%;
-  outline: none;
-  color: var(--text);
+	flex: 1;
+	height: 100%;
+	outline: none;
+	color: var(--text);
 }
 .keywords:focus-within {
-  border-color: var(--purple);
-  box-shadow: 0 0 0 3px var(--selected);
+	border-color: var(--purple);
+	box-shadow: 0 0 0 3px var(--selected);
 }
 .criteria {
-  margin: 6px 0 14px;
+	margin: 6px 0 14px;
 }
 .criteria label,
 .range label {
-  display: grid;
-  grid-template-columns: var(--field-label) minmax(0, 1fr);
-  gap: 8px;
-  align-items: baseline;
-  align-content: center;
-  line-height: 22px;
-  height: 36px;
-  border-bottom: 1px solid var(--line);
+	display: grid;
+	grid-template-columns: var(--field-label) minmax(0, 1fr);
+	gap: 8px;
+	align-items: baseline;
+	align-content: center;
+	line-height: 22px;
+	height: 36px;
+	border-bottom: 1px solid var(--line);
 }
 .criteria input {
-  color: var(--text);
-  outline: none;
-  padding: 0;
-  appearance: none;
-  border-radius: 0;
+	color: var(--text);
+	outline: none;
+	padding: 0;
+	appearance: none;
+	border-radius: 0;
 }
 .criteria label:focus-within {
-  border-color: var(--purple);
-  color: var(--accent);
+	border-color: var(--purple);
+	color: var(--accent);
 }
 .scope {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: 12px;
-  margin-bottom: 9px;
+	display: grid;
+	grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+	gap: 12px;
+	margin-bottom: 9px;
 }
 .scope label,
 .custom {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 540;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 6px;
+	font-size: 12px;
+	font-weight: 540;
 }
 .scope select {
-  color: var(--text);
-  padding-right: 24px;
-  font-size: 13px;
-  font-weight: 450;
+	color: var(--text);
+	padding-right: 24px;
+	font-size: 13px;
+	font-weight: 450;
 }
 .range summary,
 .modal .check {
-  margin-inline: -8px;
-  padding-inline: 8px;
-  border-radius: var(--r);
-  height: 35px;
-  justify-content: start;
-  cursor: pointer;
+	margin-inline: -8px;
+	padding-inline: 8px;
+	border-radius: var(--r);
+	height: 35px;
+	justify-content: start;
+	cursor: pointer;
 }
 .range summary svg:first-child {
-  width: 15px;
+	width: 15px;
 }
 .range summary svg:last-child {
-  margin-left: auto;
+	margin-left: auto;
 }
 .range[open] summary svg:last-child {
-  transform: rotate(180deg);
+	transform: rotate(180deg);
 }
 .range label {
-  grid-template-columns: 68px minmax(0, 1fr);
-  align-items: center;
-  height: 44px;
-  border: 0;
+	grid-template-columns: 68px minmax(0, 1fr);
+	align-items: center;
+	height: 44px;
+	border: 0;
 }
 .modal .check:hover {
-  background: var(--hover);
+	background: var(--hover);
 }
 .modal .check {
-  gap: 9px;
+	gap: 9px;
 }
 .custom {
-  margin: 12px 0 16px;
+	margin: 12px 0 16px;
 }
 .modal footer {
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-  margin-top: 10px;
+	padding-top: 14px;
+	border-top: 1px solid var(--line);
+	margin-top: 10px;
 }
 .modal footer button:last-child {
-  padding: 0 16px;
-  height: 35px;
+	padding: 0 16px;
+	height: 35px;
 }
 .tabs {
-  gap: 2px;
-  background: var(--side);
-  padding: 3px;
-  border-radius: 9px;
+	gap: 2px;
+	background: var(--side);
+	padding: 3px;
+	border-radius: 9px;
 }
 .tabs button {
-  flex: 1;
-  font-size: 12px;
-  gap: 4px;
-  padding: 0 4px;
+	flex: 1;
+	font-size: 12px;
+	gap: 4px;
+	padding: 0 4px;
 }
 .tabs svg {
-  width: 14px;
+	width: 14px;
 }
 .tabs button[aria-pressed='true'] {
-  background: var(--selected);
-  color: var(--accent);
+	background: var(--selected);
+	color: var(--accent);
 }
 .content {
-  padding-top: 6px;
+	padding-top: 6px;
 }
 .content > * {
-  min-height: 52px;
-  border-bottom: 1px solid var(--line);
-  font-weight: 510;
+	min-height: 52px;
+	border-bottom: 1px solid var(--line);
+	font-weight: 510;
 }
 .content > *:last-child {
-  border: 0;
+	border: 0;
 }
 .content span {
-  flex: 1;
+	flex: 1;
 }
 .content small {
-  font-weight: 420;
+	font-weight: 420;
 }
 .content span small {
-  display: block;
-  margin-top: 3px;
+	display: block;
+	margin-top: 3px;
 }
 .content .columns {
-  min-height: 36px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 560;
+	min-height: 36px;
+	color: var(--muted);
+	font-size: 12px;
+	font-weight: 560;
 }
 .columns small {
-  font-weight: inherit;
+	font-weight: inherit;
 }
 .content + footer {
-  border-top: 0;
-  margin-top: 0;
-  padding-top: 10px;
+	border-top: 0;
+	margin-top: 0;
+	padding-top: 10px;
 }
 .modal header:focus {
-  outline: none;
+	outline: none;
 }
 .content label:has(input) {
-  cursor: pointer;
+	cursor: pointer;
 }
 .content input[type='checkbox'] {
-  margin-right: 4px;
+	margin-right: 4px;
 }
 .preset {
-  width: 100%;
-  height: 44px;
-  justify-content: start;
+	width: 100%;
+	height: 44px;
+	justify-content: start;
 }
 .preset svg {
-  color: var(--accent);
+	color: var(--accent);
 }
 .preset small {
-  margin-left: auto;
+	margin-left: auto;
 }
 .modal form {
-  margin-top: 12px;
+	margin-top: 12px;
 }
 @media (max-width: 760px) {
-  .surface {
-    padding-inline: 16px;
-    -webkit-text-size-adjust: 100%;
-    text-size-adjust: 100%;
-  }
-  .modal input:not([type='checkbox']) {
-    font-size: 16px;
-  }
-  .modal input[type='datetime-local'],
-  .modal select,
-  .keywords,
-  .modal footer button:last-child {
-    height: 40px;
-  }
-  .modal input::-webkit-datetime-edit,
-  .modal input::-webkit-date-and-time-value {
-    font-size: 14px;
-  }
-  .modal input[type='datetime-local'] {
-    font-size-adjust: none;
-    width: 100%;
-    padding: 0 5px;
-  }
-  .criteria label,
-  .range summary,
-  .modal .check {
-    height: 40px;
-  }
-  .range label {
-    height: 49px;
-  }
-  .tabs svg {
-    display: none;
-  }
-  .tabs button {
-    height: 30px;
-  }
-  .content > * {
-    min-height: 55px;
-  }
-  .scope {
-    gap: 8px;
-  }
-  .scope select {
-    font-size: 16px;
-    padding: 0 21px 0 7px;
-  }
+	.surface {
+		padding-inline: 16px;
+		-webkit-text-size-adjust: 100%;
+		text-size-adjust: 100%;
+	}
+	.modal input:not([type='checkbox']) {
+		font-size: 16px;
+	}
+	.modal input[type='datetime-local'],
+	.modal select,
+	.keywords,
+	.modal footer button:last-child {
+		height: 40px;
+	}
+	.modal input::-webkit-datetime-edit,
+	.modal input::-webkit-date-and-time-value {
+		font-size: 14px;
+	}
+	.modal input[type='datetime-local'] {
+		font-size-adjust: none;
+		width: 100%;
+		padding: 0 5px;
+	}
+	.criteria label,
+	.range summary,
+	.modal .check {
+		height: 40px;
+	}
+	.range label {
+		height: 49px;
+	}
+	.tabs svg {
+		display: none;
+	}
+	.tabs button {
+		height: 30px;
+	}
+	.content > * {
+		min-height: 55px;
+	}
+	.scope {
+		gap: 8px;
+	}
+	.scope select {
+		font-size: 16px;
+		padding: 0 21px 0 7px;
+	}
 }
 @media (max-width: 360px) {
-  .surface {
-    padding-inline: 10px;
-  }
-  .content > * {
-    gap: 6px;
-  }
-  .content small {
-    font-size: 11px;
-  }
+	.surface {
+		padding-inline: 10px;
+	}
+	.content > * {
+		gap: 6px;
+	}
+	.content small {
+		font-size: 11px;
+	}
 }
 .edit {
-  --field-label: 84px;
-  margin-top: 4px;
+	--field-label: 84px;
+	margin-top: 4px;
 }
 .edit > strong {
-  display: block;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+	display: block;
+	font-weight: 600;
+	overflow-wrap: anywhere;
 }
 .criteria select {
-  height: 28px;
-  border: 0;
-  box-shadow: none;
-  padding: 0;
-  background: none;
-  color: var(--text);
+	height: 28px;
+	border: 0;
+	box-shadow: none;
+	padding: 0;
+	background: none;
+	color: var(--text);
 }
 .criteria label:has(textarea) {
-  height: auto;
-  padding-block: 7px;
+	height: auto;
+	padding-block: 7px;
 }
 .criteria textarea {
-  min-height: 66px;
-  resize: vertical;
-  outline: none;
-  color: var(--text);
+	min-height: 66px;
+	resize: vertical;
+	outline: none;
+	color: var(--text);
 }
 .criteria input[type='color'] {
-  width: 44px;
-  height: 24px;
-  padding: 0;
+	width: 44px;
+	height: 24px;
+	padding: 0;
 }
 .edit [role='alert'] {
-  display: block;
-  margin-top: 8px;
-  color: light-dark(#c4314b, #ff8a9c);
+	display: block;
+	margin-top: 8px;
 }
-.edit footer span {
-  flex: 1;
+.narrow {
+	width: min(380px, 94vw);
+}
+.message {
+	margin: 0 0 4px;
+	line-height: 1.45;
+	color: var(--muted);
+}
+.danger {
+	--top: #e0485f;
+	--bottom: #c4314b;
+	--edge: #b02a41;
 }
