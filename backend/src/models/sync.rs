@@ -132,16 +132,8 @@ pub async fn connect(a: &Account) -> Result<Imap> {
 	let mut client = async_imap::Client::new(tls);
 	t(client.read_response()).await?;
 	let password = decrypt(&a.password)?;
-	match timeout(
-		Duration::from_secs(60),
-		client.login(&a.username, &password),
-	)
-	.await
-	{
-		Ok(Ok(session)) => Ok(session),
-		Ok(Err((e, _))) => Err(Error::string(&format!("Sign-in failed: {e}"))),
-		Err(_) => Err(Error::string("the server did not respond in time")),
-	}
+	let login = async { client.login(&a.username, &password).await.map_err(|(e, _)| format!("Sign-in failed: {e}")) };
+	within(Duration::from_secs(60), login).await
 }
 
 async fn set_status(db: &Db, id: i64, status: &str, error: Option<String>) {
@@ -633,15 +625,10 @@ async fn apply_ops(db: &Db, account: i64, s: &mut Imap, caps: &Caps) -> Result<(
 						.map(drop)
 				}
 				"move" if caps.mv => s.uid_mv(&uid, &arg).await,
-				"move" => {
-					s.uid_copy(&uid, &arg).await?;
-					s.uid_store(&uid, "+FLAGS.SILENT (\\Deleted)")
-						.await?
-						.try_collect::<Vec<_>>()
-						.await?;
-					expunge(s, &uid, caps).await
-				}
-				_ => {
+				op => {
+					if op == "move" {
+						s.uid_copy(&uid, &arg).await?;
+					}
 					s.uid_store(&uid, "+FLAGS.SILENT (\\Deleted)")
 						.await?
 						.try_collect::<Vec<_>>()

@@ -1,17 +1,14 @@
 # Mailrr
 
-Mailrr is a self-hosted email client for one person with several mailboxes. It shows Gmail, iCloud and other IMAP accounts in one unified inbox. It sends through Gmail, iCloud or any SMTP server, or through Resend. It runs as a single process: a Rust server (Loco, Axum, SQLite) that serves the React web app and its JSON API from the same origin.
+A self-hosted mail client for one person with several mailboxes. Gmail, iCloud and other IMAP accounts share one inbox, and mail goes out through SMTP or Resend. It's a single Rust process (Loco, Axum, SQLite) that also serves the React web app.
 
-- **Sync:** Accounts sync over IMAP. New mail arrives through IMAP IDLE push, not polling. The local copy tracks flags, moves and deletions made in other clients.
-- **Virtual folders:** These are saved searches over recipient and delivery headers. They can keep their mail out of the inbox, and they make no remote changes.
-- **Sending:** Every message goes through a durable outbox. You get undo send, scheduled sending, and retries that are safe.
-- **Notifications:** New mail can be announced through [ntfy](https://ntfy.sh).
+Accounts sync over IMAP with IDLE push, and changes made in other clients (flags, moves, deletions) show up in Mailrr. Virtual folders are saved searches over recipient and delivery headers, handy for aliases and forwarded addresses, and they never change anything on the server. Sent mail goes through an outbox, which gives you undo send, scheduled sending and retries that never send twice. New mail can be announced through [ntfy](https://ntfy.sh).
 
-> **Security: Mailrr has no login of its own.** Anyone who can reach it can read and send your mail. Never expose it to the public internet. Run it on a private network such as Tailscale, or put your own authentication in front of it. It refuses requests whose `Host` is not localhost or the host of `MAILRR_BASE_URL`. It also refuses cross-site requests. Neither replaces access control.
+> **Mailrr has no login.** Anyone who can reach it can read and send your mail, so keep it on a private network such as Tailscale, or put your own authentication in front of it. It does refuse requests for other hostnames and cross-site requests, but that isn't access control.
 
 ## Development
 
-You need Rust (stable) and Node 22 or later.
+Needs Rust (stable) and Node 22+.
 
 ```sh
 # API and sync on http://127.0.0.1:5150 (data goes to backend/data)
@@ -21,31 +18,16 @@ cd backend && cargo run start
 cd frontend && npm ci --ignore-scripts && npm run dev
 ```
 
-To open the web app from another device, start it with `npm run dev -- --host 100.x.y.z` and start the server with `MAILRR_BASE_URL=http://100.x.y.z:5173`.
-
-`cargo run start` also serves `frontend/dist` after `npm run build`, so http://127.0.0.1:5150 works without Vite.
-
-### Checks
+From another device: `npm run dev -- --host 100.x.y.z`, with the server started as `MAILRR_BASE_URL=http://100.x.y.z:5173`. The server also serves a built `frontend/dist` on port 5150.
 
 ```sh
-./build.sh --test           # server: lints and tests
-cd frontend && npm run build   # runs tsc, then vite build
+./build.sh --test              # clippy and tests for the server
+cd frontend && npm run build   # tsc, then vite build
 ```
-
-Compiled code goes to `backend/objects/`, which is safe to delete.
-
-### Testing against throwaway servers
-
-Never test against real accounts. Use local test servers instead:
-
-- [Dovecot](https://hub.docker.com/r/dovecot/dovecot) for IMAP.
-- [Mailpit](https://mailpit.axllent.org) for SMTP, which keeps every message it receives.
-
-Give them a certificate signed by a throwaway CA, and point Mailrr at that CA with `SSL_CERT_FILE=/path/to/ca.pem`. Certificate verification always stays on.
 
 ## Accounts and sending
 
-Add everything under **Settings**:
+Everything is set up under Settings.
 
 | Provider | IMAP (receiving) | SMTP (sending) | Password |
 |---|---|---|---|
@@ -53,22 +35,17 @@ Add everything under **Settings**:
 | iCloud | `imap.mail.me.com:993` | `smtp.mail.me.com:587` | [App-specific password](https://account.apple.com) |
 | Other | Your provider's IMAPS host, port 993 | Port 465 (TLS) or 587 (STARTTLS) | |
 
-- **Transports** send mail. A transport is either SMTP or Resend.
-  - **SMTP:** Set **Sent copy** to an account, and Mailrr appends sent mail to that account's Sent folder. Leave it empty for Gmail, which files sent mail itself.
-  - **Resend:** Mail sent through Resend is stored only in Mailrr.
-- **Identities** are the From addresses you can pick in Compose. Each has a name, a reply-to address, a transport and a signature.
-  - **Choosing an identity:** Replies use the identity the original message was addressed to.
-  - **Resend identities:** You can change the part before the `@` for a single message, but only on the verified domain.
-- **Virtual folders** match recipient addresses (`*` is a wildcard) and an optional search.
-- **Folders:** Each account's folders can be reordered, hidden or renamed. Renames are local, and a blank name restores the server's name.
+A **transport** is an SMTP server or a Resend API key. Most SMTP servers don't keep a copy of what you send, so set "Save sent mail to" to the account whose Sent folder should get one. Leave it off for Gmail, which saves sent mail itself. Mail sent through Resend is kept only in Mailrr.
 
-Search accepts these operators, and Advanced search writes them for you:
+An **identity** is a From address with a name, an optional reply-to, a signature and the transport it sends through. Replies come from the identity the original was addressed to. A Resend identity can change the part before the `@` for one message, as long as it stays on the verified domain.
+
+**Virtual folders** match recipient addresses (`*` is a wildcard) and, optionally, a search. Each account's real folders can be reordered, hidden or renamed. Renames stay in Mailrr, and a blank name brings back the server's.
+
+Search operators (Advanced search writes them for you):
 
 `from:` `to:` `subject:` `filename:` `account:` (letter or address) `is:unread|starred` `has:attachment` `after:` `before:` `in:inbox|sent|…`
 
 ## Configuration
-
-Everything is set through environment variables.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -88,9 +65,9 @@ Everything is set through environment variables.
 | `LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 | `SSL_CERT_FILE` | (system) | CA certificates to trust instead of the system's, for a mail server with a private CA |
 
-The defaults and the settings without a variable are compiled in, from `backend/src/config.rs`. There is no configuration file. The container's own defaults are set in the `Containerfile`.
+There's no config file: everything else is compiled in from `backend/src/config.rs`, and the container's defaults are in the `Containerfile`.
 
-`MAILRR_NTFY_CONTENT` controls how much of the message a notification shows:
+`MAILRR_NTFY_CONTENT` sets how much a notification shows:
 
 | Value | Notification shows |
 |---|---|
@@ -99,7 +76,7 @@ The defaults and the settings without a variable are compiled in, from `backend/
 | `sender` | Sender only |
 | `minimal` | "New email" and the account |
 
-Notifications go out only for new unread inbox mail. They are skipped during an account's first sync, and each can be turned off per account. A tap opens the message.
+Only new, unread inbox mail is announced, never during an account's first sync, and it can be turned off per account. Tapping a notification opens the message.
 
 ## Building
 
@@ -109,20 +86,9 @@ Notifications go out only for new unread inbox mail. They are skipped during an 
 ./build.sh --container   # also the image localhost/mailrr for both (add --x86 or --arm for one)
 ```
 
-This needs only podman. Binaries go to `backend/objects/target-x86/x86_64-unknown-linux-musl/release/mailrr` and `backend/objects/target-arm/aarch64-unknown-linux-musl/release/mailrr`. `backend/objects/` also caches the toolchain, crates and compiled code, so later builds only recompile what changed.
+Only podman is needed. Binaries end up in `backend/objects/target-{x86,arm}/<target>/release/mailrr`. `backend/objects/` also caches the toolchain, crates and build output, and is safe to delete.
 
-The image is a manifest list: one name that gives each machine its own architecture. To upload it:
-
-```sh
-podman login ghcr.io
-podman manifest push --all localhost/mailrr docker://ghcr.io/YOU/mailrr:latest
-```
-
-Docker Hub works the same way with `docker.io`.
-
-### Running the binary directly
-
-The binary only needs the built web app (`cd frontend && npm run build`):
+To run a binary outside the container, build the web app first (`cd frontend && npm run build`):
 
 ```sh
 MAILRR_FRONTEND=frontend/dist MAILRR_DATA=/path/to/data \
@@ -141,59 +107,22 @@ podman run -d --name mailrr -p 127.0.0.1:5150:5150 \
   localhost/mailrr
 ```
 
-Publish the port only where it is needed: on localhost, or on your Tailscale address (`-p 100.x.y.z:5150:5150`). The image is distroless (no shell or package manager), runs as an unprivileged user and keeps all state in `/data`.
-
-For systemd, save this as `~/.config/containers/systemd/mailrr.container` and run `systemctl --user daemon-reload && systemctl --user start mailrr`:
-
-```ini
-[Container]
-Image=localhost/mailrr:latest
-PublishPort=127.0.0.1:5150:5150
-Volume=mailrr-data:/data
-Environment=MAILRR_BASE_URL=http://mailrr.your-tailnet.ts.net:5150
-
-[Service]
-Restart=always
-
-[Install]
-WantedBy=default.target
-```
+Publish the port only on localhost or your Tailscale address (`-p 100.x.y.z:5150:5150`). The image is distroless, runs as an unprivileged user and keeps all state in `/data`.
 
 ### Behind a reverse proxy
 
-- Set `MAILRR_BASE_URL` to the address you open in the browser, and pass the original `Host` header on. Mailrr answers other hosts with 421.
-- Allow request bodies a little over `MAILRR_SEND_MAX_MB`, for attachments.
-- Do not buffer `/api/events`, which pushes live updates to the page.
-- Compression and cache headers are already handled for the web app's files.
-
-### Updating
-
-Build or pull the new image and recreate the container with the same volume. The database is migrated on startup, so take a backup first.
-
-## Backup
-
-All state lives in the data directory: `mailrr.sqlite` and `secret.key`.
-
-- **Restoring:** Stored credentials can only be decrypted with the same key: keep `secret.key` (or `MAILRR_SECRET_KEY`) with the backup.
-- **Taking a copy while Mailrr runs:** Use SQLite's online backup:
-
-  ```sh
-  sqlite3 /path/to/data/mailrr.sqlite ".backup mailrr-backup.sqlite"
-  ```
-
-- **Size:** Messages are stored compressed, attachments included. `MAILRR_BODY_DAYS` and `MAILRR_BODY_MAX_MB` decide how much is kept.
-- **Mail itself:** Received mail stays on your IMAP servers and syncs back if the database is lost. Drafts, scheduled mail, Resend-sent mail and local settings exist only in Mailrr.
+- Set `MAILRR_BASE_URL` to the address you open in the browser and pass the original `Host` header through. Other hosts get a 421.
+- Allow request bodies a bit over `MAILRR_SEND_MAX_MB`, for attachments.
+- Don't buffer `/api/events`, which streams live updates.
 
 ## Limitations
 
-- **Single user:** There is no authentication (see the security note above).
-- **Drafts:** Drafts stay in Mailrr and do not sync to the server's Drafts folder.
-- **Push:** It needs IMAP IDLE. Servers without IDLE are checked every 5 minutes.
-- **Conversations:** They use provider thread IDs (Gmail) or `References`/`In-Reply-To`, never subjects.
-- **Message bodies:** Messages older than `MAILRR_BODY_DAYS`, or larger than `MAILRR_BODY_MAX_MB`, download when first opened, which needs the server to be reachable. Only downloaded bodies are full-text searchable. The limits apply to newly synced mail, so set them before the first sync.
-- **Remote images:** They load by default, so senders can tell when a message was opened.
-- **Uncertain SMTP outcomes:** When a server accepts the connection but the outcome of a send is unclear, the message is marked failed instead of being retried, so it is never sent twice. Check the recipient's copy before sending it again.
-- **Resend:** Not yet tested against the live Resend API in development. Resend sending uses idempotency keys.
+- Drafts stay in Mailrr and don't sync to the server's Drafts folder.
+- Servers without IMAP IDLE are checked every 5 minutes instead of pushing.
+- Conversations are grouped by Gmail's thread IDs or `References`/`In-Reply-To`, never by subject.
+- Bodies older than `MAILRR_BODY_DAYS` or larger than `MAILRR_BODY_MAX_MB` download when first opened, so the server has to be reachable, and only downloaded bodies are full-text searchable. The limits apply to newly synced mail, so set them before the first sync.
+- Remote images load by default, so senders can tell when you opened a message.
+- If an SMTP send breaks off midway, the message is marked failed rather than retried, since it may already have gone out. Check before sending it again.
 
 ## License
 

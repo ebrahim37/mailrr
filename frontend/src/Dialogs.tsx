@@ -7,26 +7,40 @@ import ui from './mail.module.css'
 
 const short = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } as const
 
-export function Action({
-	icon: Icon,
-	label,
-	...props
-}: { icon: I.LucideIcon; label: string } & ComponentProps<'button'>) {
+export function Spinner() {
+	return <I.LoaderCircle className={ui.spin} />
+}
+// while busy, a spinner takes the icon's place
+export function Busy({ icon: Icon, busy, children, ...props }: { icon?: I.LucideIcon; busy?: boolean } & ComponentProps<'button'>) {
 	return (
-		<button title={label} aria-label={label} {...props}>
-			<Icon />
+		<button aria-busy={busy || undefined} {...props}>
+			{busy ? <Spinner /> : Icon && <Icon />}
+			{children}
 		</button>
+	)
+}
+export function Action({ label, ...props }: { icon: I.LucideIcon; label: string; busy?: boolean } & ComponentProps<'button'>) {
+	return <Busy title={label} aria-label={label} {...props} />
+}
+export function Select(props: ComponentProps<'select'>) {
+	return (
+		<span className={ui.select}>
+			<select {...props} />
+			<I.ChevronDown />
+		</span>
 	)
 }
 function Modal({
 	title,
 	close,
 	narrow,
+	bare,
 	children,
 }: {
 	title: string
 	close: () => void
 	narrow?: boolean
+	bare?: boolean
 	children: ReactNode
 }) {
 	const dialog = useRef<HTMLDialogElement>(null)
@@ -38,7 +52,7 @@ function Modal({
 			ref={dialog}
 			aria-label={title}
 			onCancel={close}
-			className={narrow ? `${s.modal} ${s.narrow}` : s.modal}
+			className={[s.modal, narrow && s.narrow, bare && s.bare].filter(Boolean).join(' ')}
 			onClick={(e) => {
 				if (e.target === e.currentTarget) close()
 			}}
@@ -71,7 +85,7 @@ export function Confirm({
 	confirm: () => void
 }) {
 	return (
-		<Modal title={title} close={close} narrow>
+		<Modal title={title} close={close} narrow bare>
 			<p className={s.message}>{message}</p>
 			<footer>
 				<span />
@@ -107,7 +121,7 @@ export function Advanced({
 	const fields = parseQuery(query)
 	const [after, setAfter] = useState(fields.after || '')
 	return (
-		<Modal title="Advanced search" close={close}>
+		<Modal title="Advanced search" close={close} bare>
 			<form
 				onSubmit={(e) => {
 					e.preventDefault()
@@ -141,28 +155,22 @@ export function Advanced({
 				<div className={s.scope}>
 					<label>
 						Account
-						<span className={ui.select}>
-							<select name="account" defaultValue={fields.account}>
-								<option value="">All accounts</option>
-								{accounts.map((a, i) => (
-									<option key={a.id} value={String.fromCharCode(65 + i)}>
-										{a.email}
-									</option>
-								))}
-							</select>
-							<I.ChevronDown />
-						</span>
+						<Select name="account" defaultValue={fields.account}>
+							<option value="">All accounts</option>
+							{accounts.map((a, i) => (
+								<option key={a.id} value={String.fromCharCode(65 + i)}>
+									{a.email}
+								</option>
+							))}
+						</Select>
 					</label>
 					<label>
 						Status
-						<span className={ui.select}>
-							<select name="is" defaultValue={fields.is}>
-								<option value="">Any status</option>
-								<option value="unread">Unread</option>
-								<option value="starred">Starred</option>
-							</select>
-							<I.ChevronDown />
-						</span>
+						<Select name="is" defaultValue={fields.is}>
+							<option value="">Any status</option>
+							<option value="unread">Unread</option>
+							<option value="starred">Starred</option>
+						</Select>
 					</label>
 				</div>
 				<details className={s.range} open={!!(fields.after || fields.before)}>
@@ -198,10 +206,9 @@ export function Advanced({
 					<button type="button" onClick={() => apply('')}>
 						Clear search
 					</button>
-					<button className={ui.primary}>
-						<I.Search />
+					<Busy className={ui.primary} icon={I.Search}>
 						Search
-					</button>
+					</Busy>
 				</footer>
 			</form>
 		</Modal>
@@ -250,7 +257,7 @@ function fields(table: string, state: State): Field[] {
 			{ key: 'secret', label: 'Password', type: 'password', hint: 'Unchanged', when: smtp },
 			{ key: 'secret', label: 'API key', type: 'password', hint: 'Unchanged', when: (v: Values) => !smtp(v) },
 			{ key: 'domain', label: 'Domain', hint: 'Verified sending domain', when: (v: Values) => !smtp(v) },
-			{ key: 'copy_to', label: 'Sent copy', options: [['', 'Don’t save'], ...accounts], when: smtp },
+			{ key: 'copy_to', label: 'Save sent mail to', options: [['', 'Don’t save'], ...accounts], when: smtp },
 		],
 		identities: [
 			{ key: 'name', label: 'Name' },
@@ -278,9 +285,16 @@ function Editor({ edit, state, done }: { edit: Edit; state: State; done: () => v
 	const [v, set] = useState(edit.values)
 	const [error, warn] = useState('')
 	const [asking, ask] = useState(false)
+	const [saving, save] = useState(false)
 	const shown = fields(edit.table, state).filter((f) => !f.when || f.when(v))
 	const url = 'settings/' + edit.table + (v.id ? '/' + v.id : '')
-	const run = (action: Promise<unknown>) => action.then(done, (e: Error) => warn(e.message))
+	function run(action: Promise<unknown>) {
+		save(true)
+		action.then(done, (e: Error) => {
+			save(false)
+			warn(e.message)
+		})
+	}
 	function change(f: Field, raw: string | number) {
 		const next = { ...v, [f.key]: f.type === 'number' ? Number(raw) || null : f.options && /^\d+$/.test(String(raw)) ? Number(raw) : raw }
 		const host = providers[String(next.email).split('@')[1]?.toLowerCase()]
@@ -336,11 +350,7 @@ function Editor({ edit, state, done }: { edit: Edit; state: State; done: () => v
 				{edit.remove && (
 					<button
 						type="button"
-						onClick={() =>
-							edit.table === 'folders'
-								? run(api(url, 'PUT', { name: '' }))
-								: ask(true)
-						}
+						onClick={() => (edit.table === 'folders' ? run(api(url, 'PUT', { name: '' })) : ask(true))}
 					>
 						{edit.remove}
 					</button>
@@ -349,7 +359,9 @@ function Editor({ edit, state, done }: { edit: Edit; state: State; done: () => v
 				<button type="button" onClick={done}>
 					Cancel
 				</button>
-				<button className={ui.primary}>Save</button>
+				<Busy className={ui.primary} busy={saving}>
+					Save
+				</Busy>
 			</footer>
 			{asking && edit.remove && (
 				<Confirm
@@ -379,18 +391,43 @@ export function Preferences({ state, changed, close }: { state: State; changed: 
 			api(`settings/${table}/order`, 'POST', next).then(changed)
 		}
 		return (
-			<>
+			<div className={s.actions}>
 				{table !== 'transports' && <Action icon={I.ArrowUp} label="Move up" disabled={!i} onClick={up} />}
 				<Action
 					icon={I.Pencil}
 					label={'Edit ' + title}
 					onClick={() => setEdit({ table, title, values: { ...list[i] }, remove })}
 				/>
-			</>
+			</div>
 		)
 	}
+	// a table's heading row, its label column grows so the second heading sits above its values
+	const heading = (label: ReactNode, column: string, add?: ReactNode, key?: number) => (
+		<div key={key} className={s.columns}>
+			<span>{label}</span>
+			<small>{column}</small>
+			<div className={s.actions}>{add}</div>
+		</div>
+	)
 	const add = (table: string, title: string, values: Values) => (
 		<Action icon={I.Plus} label={title} onClick={() => setEdit({ table, title, values })} />
+	)
+	const item = (key: number, lead: ReactNode, name: string, detail: ReactNode, column: string, controls: ReactNode) => (
+		<div key={key}>
+			{lead}
+			<span>
+				{name}
+				<small>{detail}</small>
+			</span>
+			<small>{column}</small>
+			{controls}
+		</div>
+	)
+	const empty = (text: string, hint: string) => (
+		<p className={s.empty}>
+			{text}
+			<small>{hint}</small>
+		</p>
 	)
 	return (
 		<Modal title="Settings" close={close}>
@@ -416,66 +453,65 @@ export function Preferences({ state, changed, close }: { state: State; changed: 
 					<div className={s.content}>
 						{tab === 'Accounts' && (
 							<>
-								<div className={s.columns}>
-									Receiving account<small>Provider</small>
-									{add('accounts', 'Add account', { port: 993, notify: 1 })}
-								</div>
-								{state.accounts.map((a, i) => (
-									<div key={a.id}>
+								{heading('Receiving account', 'Provider', add('accounts', 'Add account', { port: 993, notify: 1 }))}
+								{!state.accounts.length && empty('No accounts yet', 'Add an IMAP account to receive its mail')}
+								{state.accounts.map((a, i) =>
+									item(
+										a.id,
 										<b className={ui.accountBadge} style={{ color: accountColors[i % accountColors.length] }}>
 											{String.fromCharCode(65 + i)}
-										</b>
-										<span>
-											{a.email}
-											<small>{a.status === 'error' ? a.error : a.name}</small>
-										</span>
-										<small>{a.status === 'error' ? 'Error' : a.status === 'syncing' ? 'Syncing…' : provider(a.host) + ' · IMAP'}</small>
-										{controls('accounts', state.accounts, i, a.email, 'Remove account')}
-									</div>
-								))}
+										</b>,
+										a.email,
+										a.status === 'error' ? a.error : a.name,
+										a.status === 'error' ? 'Error' : a.status === 'syncing' ? 'Syncing…' : provider(a.host) + ' · IMAP',
+										controls('accounts', state.accounts, i, a.email, 'Remove account'),
+									),
+								)}
 							</>
 						)}
 						{tab === 'Identities' && (
 							<>
-								<div className={s.columns}>
-									Sending identity<small>Send via</small>
-									{add('identities', 'Add identity', { transport_id: state.transports[0]?.id })}
-								</div>
-								{state.identities.map((d, i) => (
-									<div key={d.id}>
-										<span>
-											{d.name}
-											<small>{d.email}</small>
-										</span>
-										<small>{d.transport}</small>
-										{controls('identities', state.identities, i, d.email, 'Remove identity')}
-									</div>
-								))}
-								<div className={s.columns}>
-									Transport<small>Type</small>
-									{add('transports', 'Add transport', { kind: 'smtp', port: 587 })}
-								</div>
-								{state.transports.map((t, i) => (
-									<div key={t.id}>
-										<span>
-											{t.name}
-											<small>{t.kind === 'resend' ? t.domain : t.host}</small>
-										</span>
-										<small>{t.kind === 'resend' ? 'Resend API' : 'SMTP'}</small>
-										{controls('transports', state.transports, i, t.name, 'Remove transport')}
-									</div>
-								))}
+								{heading(
+									'Sending identity',
+									'Send via',
+									add('identities', 'Add identity', { transport_id: state.transports[0]?.id }),
+								)}
+								{!state.identities.length &&
+									empty(
+										'No identities yet',
+										state.transports.length
+											? 'Add an address to send mail from'
+											: 'Add a transport below, then an address to send from',
+									)}
+								{state.identities.map((d, i) =>
+									item(d.id, null, d.name, d.email, d.transport, controls('identities', state.identities, i, d.email, 'Remove identity')),
+								)}
+								{heading('Transport', 'Type', add('transports', 'Add transport', { kind: 'smtp', port: 587 }))}
+								{!state.transports.length && empty('No transports yet', 'Add an SMTP server or a Resend API key')}
+								{state.transports.map((t, i) =>
+									item(
+										t.id,
+										null,
+										t.name,
+										t.kind === 'resend' ? t.domain : t.host,
+										t.kind === 'resend' ? 'Resend API' : 'SMTP',
+										controls('transports', state.transports, i, t.name, 'Remove transport'),
+									),
+								)}
 							</>
 						)}
 						{tab === 'Folders' && (
 							<>
-								<div className={s.columns}>
-									Virtual folder<small>Keep in inbox</small>
-									{add('vfolders', 'Add virtual folder', {
+								{heading(
+									'Virtual folder',
+									'Keep in inbox',
+									add('vfolders', 'Add virtual folder', {
 										color: folderColors[state.vfolders.length % folderColors.length],
 										keep: 0,
-									})}
-								</div>
+									}),
+								)}
+								{!state.vfolders.length &&
+									empty('No virtual folders yet', 'Gather mail sent to certain addresses or matching a search')}
 								{state.vfolders.map((f, i) => (
 									<label key={f.id}>
 										<I.Folder style={{ color: f.color || folderColors[i % folderColors.length] }} />
@@ -495,10 +531,7 @@ export function Preferences({ state, changed, close }: { state: State; changed: 
 								{state.accounts.map((a) => {
 									const own = state.folders.filter((f) => f.account_id === a.id)
 									return [
-										<div key={a.id} className={s.columns}>
-											{a.email}
-											<small>Shown</small>
-										</div>,
+										heading(a.email, 'Shown', undefined, a.id),
 										...own.map((f, i) => (
 											<label key={'f' + f.id}>
 												<I.Folder />
@@ -521,7 +554,6 @@ export function Preferences({ state, changed, close }: { state: State; changed: 
 						)}
 					</div>
 					<footer>
-						<small>{tab === 'Accounts' ? 'Passwords are encrypted and never shown again' : ''}</small>
 						<button className={ui.primary} onClick={close}>
 							Done
 						</button>
@@ -566,10 +598,9 @@ export function Schedule({ close, choose }: { close: () => void; choose: (date: 
 				{error && <small role="alert">Choose a future time.</small>}
 				<footer>
 					<small>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
-					<button className={ui.primary}>
-						<I.CalendarClock />
+					<Busy className={ui.primary} icon={I.CalendarClock}>
 						Schedule
-					</button>
+					</Busy>
 				</footer>
 			</form>
 		</Modal>

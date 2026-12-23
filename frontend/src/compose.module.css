@@ -159,6 +159,23 @@
 	font: 13px monospace;
 	resize: none;
 }
+.files {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding-bottom: 10px;
+}
+.files button {
+	height: 28px;
+	max-width: min(240px, 100%);
+	padding: 0 4px 0 10px;
+	border: 1px solid var(--border);
+}
+.files button span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .sig {
 	padding-bottom: 10px;
 	white-space: pre-line;

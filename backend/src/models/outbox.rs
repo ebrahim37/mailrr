@@ -85,15 +85,8 @@ fn mailboxes(list: &str) -> Result<Vec<Mailbox>, String> {
 }
 
 fn signature(sig: &str) -> String {
-	if sig.trim_start().starts_with('<') {
-		format!("<div>-- <br>{sig}</div>")
-	} else {
-		let escaped = sig
-			.replace('&', "&amp;")
-			.replace('<', "&lt;")
-			.replace('>', "&gt;");
-		format!("<div>-- <br>{}</div>", escaped.replace('\n', "<br>"))
-	}
+	let html = if sig.trim_start().starts_with('<') { sig.into() } else { super::compose::escape(sig).replace('\n', "<br>") };
+	format!("<div>-- <br>{html}</div>")
 }
 
 /// the errors are shown to the user as is

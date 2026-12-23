@@ -4,7 +4,7 @@ import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
 import * as I from 'lucide-react'
 import { api, type Attachment, type Identity } from './api'
-import { Action, Schedule } from './Dialogs'
+import { Action, Busy, Schedule, Select } from './Dialogs'
 import type { Draft } from './main'
 import s from './compose.module.css'
 import ui from './mail.module.css'
@@ -35,6 +35,8 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 	const [large, expand] = useState(false)
 	const [tab, switchTab] = useState('Write')
 	const [error, warn] = useState('')
+	const [busy, setBusy] = useState<'' | 'send' | 'close' | 'discard'>('')
+	const [uploading, setUploading] = useState(0)
 	const report = (e: unknown) => warn((e as Error).message)
 	const panel = useRef<HTMLDivElement>(null)
 	useEffect(() => {
@@ -55,12 +57,15 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 		warn('')
 		const form = new FormData()
 		for (const f of list) form.append('file', f)
+		setUploading((n) => n + 1)
 		try {
 			const added = await api<Attachment[]>('drafts/' + data.id + '/attachments', 'POST', form)
 			attach((old) => [...old, ...added])
 			if (inline) for (const a of added) editor?.chain().focus().setImage({ src: a.url, alt: a.name }).run()
 		} catch (e) {
 			report(e)
+		} finally {
+			setUploading((n) => n - 1)
 		}
 	}
 	function insertImages(from: DataTransfer | null) {
@@ -99,6 +104,7 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 		switchTab(next)
 	}
 	async function deliver(at?: number) {
+		setBusy('send')
 		try {
 			await flush()
 			await api('drafts/' + data.id + '/send', 'POST', at ? { at } : {})
@@ -106,8 +112,12 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 		} catch (e) {
 			report(e)
 		}
+		// the window stays mounted while the undo notice shows
+		setBusy('')
 	}
 	function check(later = false) {
+		if (busy) return
+		if (uploading) return warn('Wait for the attachments to finish uploading.')
 		const addresses = (to + ',' + cc + ',' + bcc)
 			.split(/[,;]/)
 			.map((v) => v.trim())
@@ -120,9 +130,18 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 		if (later) pick(true)
 		else deliver()
 	}
+	const attached = files.filter((f) => !html.includes('"' + f.url + '"'))
 	const sig = signature && sender?.signature ? '-- \n' + sender.signature.replace(/<[^>]+>/g, '') : ''
 	const empty = !to && !cc && !bcc && !subject && !files.length && !editor?.getText().trim()
-	const discard = () => api('drafts/' + data.id, 'DELETE').then(close, report)
+	function leave(how: 'close' | 'discard') {
+		if (busy) return
+		setBusy(how)
+		const done = how === 'discard' || empty ? api('drafts/' + data.id, 'DELETE').then(close) : flush().then(close, close)
+		done.catch((e) => {
+			setBusy('')
+			report(e)
+		})
+	}
 	const recipient = (label: string, value: string, change: (value: string) => void) => (
 		<input
 			aria-label={label}
@@ -167,35 +186,30 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 				>
 					{large ? <I.Minimize2 /> : <I.Maximize2 />}
 				</button>
-				<button aria-label="Close compose" onClick={() => (empty ? discard() : flush().then(close, close))}>
-					<I.X />
-				</button>
+				<Action icon={I.X} label="Close compose" busy={busy === 'close'} onClick={() => leave('close')} />
 			</header>
 			<div className={s.form}>
 				<div className={s.line}>
 					From
 					<input aria-label="Sender name" value={name} onChange={(e) => rename(e.target.value)} />
-					<span className={ui.select}>
-						<select
-							aria-label="Sending identity"
-							value={identity ?? ''}
-							onChange={(e) => {
-								const next = identities.find((i) => i.id === Number(e.target.value))
-								setIdentity(next?.id)
-								setLocal(next?.email.split('@')[0] || '')
-								rename(next?.name || '')
-								sign(false)
-							}}
-						>
-							{!identities.length && <option value="">No sending identity</option>}
-							{identities.map((a) => (
-								<option key={a.id} value={a.id}>
-									{a.email}
-								</option>
-							))}
-						</select>
-						<I.ChevronDown />
-					</span>
+					<Select
+						aria-label="Sending identity"
+						value={identity ?? ''}
+						onChange={(e) => {
+							const next = identities.find((i) => i.id === Number(e.target.value))
+							setIdentity(next?.id)
+							setLocal(next?.email.split('@')[0] || '')
+							rename(next?.name || '')
+							sign(false)
+						}}
+					>
+						{!identities.length && <option value="">No sending identity</option>}
+						{identities.map((a) => (
+							<option key={a.id} value={a.id}>
+								{a.email}
+							</option>
+						))}
+					</Select>
 				</div>
 				{custom && (
 					<div className={s.line}>
@@ -271,37 +285,40 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 					)}
 					{sig && <div className={s.sig}>{sig}</div>}
 				</div>
-				{files
-					.filter((f) => !html.includes('"' + f.url + '"'))
-					.map((f) => (
-						<button
-							key={f.id}
-							aria-label={'Remove ' + f.name}
-							onClick={() =>
-								api('attachments/' + f.id, 'DELETE').then(
-									() => {
-										warn('')
-										attach(files.filter((k) => k.id !== f.id))
-									},
-									report,
-								)
-							}
-						>
-							{f.name}
-							<I.X />
-						</button>
-					))}
+				{attached.length > 0 && (
+					<div className={s.files}>
+						{attached.map((f) => (
+							<button
+								key={f.id}
+								title={f.name}
+								aria-label={'Remove ' + f.name}
+								onClick={() =>
+									api('attachments/' + f.id, 'DELETE').then(
+										() => {
+											warn('')
+											attach(files.filter((k) => k.id !== f.id))
+										},
+										report,
+									)
+								}
+							>
+								<span>{f.name}</span>
+								<I.X />
+							</button>
+						))}
+					</div>
+				)}
 			</div>
 			{error && <div role="alert">{error}</div>}
 			<footer>
-				<button className={ui.primary} onClick={() => check()}>
-					<I.Send />
+				<Busy className={ui.primary} icon={I.Send} busy={busy === 'send'} onClick={() => check()}>
 					Send
-				</button>
+				</Busy>
 				<Action
 					className={ui.primary}
 					icon={I.ChevronDown}
 					label="Schedule send"
+					aria-busy={busy === 'send' || undefined}
 					onClick={() => check(true)}
 				/>
 				<input
@@ -314,7 +331,7 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 						e.target.value = ''
 					}}
 				/>
-				<Action icon={I.Paperclip} label="Attach files" onClick={() => file.current?.click()} />
+				<Action icon={I.Paperclip} label="Attach files" busy={!!uploading} onClick={() => file.current?.click()} />
 				<Action
 					icon={I.Signature}
 					label="Signature"
@@ -322,8 +339,8 @@ export default function Compose({ draft: { mode, data }, identities, mini, minim
 					onClick={() => sign(!signature)}
 				/>
 				<span />
-				<small role="status">{saving ? 'Saving…' : 'Draft saved'}</small>
-				<Action icon={I.Trash2} label="Discard draft" onClick={discard} />
+				<small role="status">{uploading ? 'Uploading…' : saving ? 'Saving…' : 'Draft saved'}</small>
+				<Action icon={I.Trash2} label="Discard draft" busy={busy === 'discard'} onClick={() => leave('discard')} />
 			</footer>
 			{schedule && (
 				<Schedule

@@ -125,26 +125,12 @@ pub async fn rows(
 	sql: &str,
 	values: Vec<Value>,
 ) -> Result<Vec<JsonValue>> {
+	fn get<T: sea_orm::TryGetable + Into<JsonValue>>(r: &sea_orm::QueryResult, i: usize) -> Option<JsonValue> {
+		r.try_get_by_index::<Option<T>>(i).ok().flatten().map(Into::into)
+	}
 	let to_json = |r: &sea_orm::QueryResult| -> JsonValue {
-		let names = r.column_names();
-		let pairs = names.into_iter().enumerate().map(|(i, name)| {
-			let v = (r
-				.try_get_by_index::<Option<i64>>(i)
-				.ok()
-				.flatten()
-				.map(JsonValue::from))
-			.or_else(|| {
-				r.try_get_by_index::<Option<f64>>(i)
-					.ok()
-					.flatten()
-					.map(JsonValue::from)
-			})
-			.or_else(|| {
-				r.try_get_by_index::<Option<String>>(i)
-					.ok()
-					.flatten()
-					.map(JsonValue::from)
-			});
+		let pairs = r.column_names().into_iter().enumerate().map(|(i, name)| {
+			let v = get::<i64>(r, i).or_else(|| get::<f64>(r, i)).or_else(|| get::<String>(r, i));
 			(name, v.unwrap_or(JsonValue::Null))
 		});
 		JsonValue::Object(pairs.collect())

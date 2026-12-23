@@ -179,6 +179,15 @@ pub async fn thread_of(
 	})
 }
 
+/// the Date header, unless it is later than the server's arrival time, which spam forges
+/// (years like 8474) to sort first, a day of slack allows for clock skew and time zone mistakes
+fn shown_date(header: Option<i64>, internal: i64) -> i64 {
+	match header {
+		Some(d) if internal <= 0 || d <= internal + 86_400_000 => d,
+		_ => internal,
+	}
+}
+
 pub async fn ingest(
 	db: &impl ConnectionTrait,
 	m: Incoming<'_>,
@@ -210,7 +219,7 @@ pub async fn ingest(
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			vals![
 				m.account, key, thread, p.message_id.clone(), p.refs.join(" "), p.subject, p.from_name.clone(),
-				p.from_email.clone(), p.to.clone(), p.cc.clone(), p.reply_to, p.rcpt, p.date.unwrap_or(m.internal_date),
+				p.from_email.clone(), p.to.clone(), p.cc.clone(), p.reply_to, p.rcpt, shown_date(p.date, m.internal_date),
 				m.unread, m.starred, p.files, p.snippet, p.body, m.size
 			],
 		)
@@ -283,6 +292,8 @@ pub async fn raw(db: &Db, id: i64) -> Result<Vec<u8>> {
 pub fn sanitize(html: &str, id: i64, cids: HashMap<String, usize>) -> String {
 	ammonia::Builder::default()
 		.rm_clean_content_tags(&["style"])
+		// the page title of the document, mail apps never show it
+		.add_clean_content_tags(&["title"])
 		.add_tags(&["style", "center", "font"])
 		.add_generic_attributes(&[
 			"style",
@@ -439,13 +450,8 @@ pub async fn act(db: &Db, a: Action) -> Result<()> {
 			];
 			exec(db, sql, v).await.map(|r| r.last_insert_id() as i64)
 		};
-		for (flag, value) in [("\\Seen", a.unread.map(|u| !u)), ("\\Flagged", a.star)] {
+		for (flag, column, value) in [("\\Seen", "unread", a.unread.map(|u| !u)), ("\\Flagged", "starred", a.star)] {
 			let Some(on) = value else { continue };
-			let column = if flag == "\\Seen" {
-				"unread"
-			} else {
-				"starred"
-			};
 			exec(
 				db,
 				&format!("UPDATE messages SET {column} = ? WHERE id = ?"),
@@ -503,6 +509,7 @@ pub async fn act(db: &Db, a: Action) -> Result<()> {
 		}
 		accounts.extend(account);
 	}
+	accounts.sort_unstable();
 	accounts.dedup();
 	for account in accounts {
 		sync::wake(account);
@@ -563,6 +570,16 @@ Content-Type: text/plain\r\n\r\nHey,\r\n> quoted\r\nJust wrapped up.\r\n";
 	}
 
 	#[test]
+	fn forged_future_dates_fall_back_to_arrival() {
+		let arrived = 1_768_169_022_000;
+		assert_eq!(shown_date(Some(205_265_776_185_000), arrived), arrived);
+		assert_eq!(shown_date(Some(arrived + 3_600_000), arrived), arrived + 3_600_000);
+		assert_eq!(shown_date(Some(1_000), arrived), 1_000);
+		assert_eq!(shown_date(None, arrived), arrived);
+		assert_eq!(shown_date(Some(1_000), 0), 1_000);
+	}
+
+	#[test]
 	fn sanitizer_strips_scripts_and_maps_inline_images() {
 		let html = r#"<p onclick="x()" style="color:red">Hi<script>alert(1)</script><img src="cid:logo@x"><a href="javascript:x">l</a></p>"#;
 		let clean = sanitize(html, 7, HashMap::from([("logo@x".into(), 3)]));
@@ -572,5 +589,7 @@ Content-Type: text/plain\r\n\r\nHey,\r\n> quoted\r\nJust wrapped up.\r\n";
 				&& !clean.contains("javascript")
 		);
 		assert!(clean.contains(r#"src="api/messages/7/parts/3""#) && clean.contains("color:red"));
+		let page = sanitize("<html><head><title>Web version</title></head><body>Hi</body></html>", 7, HashMap::new());
+		assert!(!page.contains("Web version") && page.contains("Hi"));
 	}
 }

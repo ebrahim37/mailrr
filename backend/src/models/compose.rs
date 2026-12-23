@@ -51,7 +51,7 @@ pub async fn get(db: &Db, id: i64) -> Result<JsonValue> {
 	Ok(draft)
 }
 
-fn escape(text: &str) -> String {
+pub fn escape(text: &str) -> String {
 	text.replace('&', "&amp;")
 		.replace('<', "&lt;")
 		.replace('>', "&gt;")
@@ -148,13 +148,9 @@ pub async fn create(db: &Db, new: NewDraft) -> Result<JsonValue> {
 			format!("{} <{from}>", text(&s, "from_name"))
 		});
 		let subject = text(&s, "subject");
-		let prefixed = |prefix: &str| {
-			let has = subject.to_lowercase().starts_with(&prefix.to_lowercase());
-			if has {
-				subject.clone()
-			} else {
-				format!("{prefix} {subject}")
-			}
+		let prefixed = |prefix: &str| match subject.to_lowercase().starts_with(&prefix.to_lowercase()) {
+			true => subject.clone(),
+			false => format!("{prefix} {subject}"),
 		};
 		d["identity_id"] = identity.into();
 		d["thread"] = s["thread"].clone();
@@ -192,14 +188,7 @@ pub async fn create(db: &Db, new: NewDraft) -> Result<JsonValue> {
 		}
 	}
 	let identity = match d["identity_id"].as_i64() {
-		Some(id) => {
-			row(
-				db,
-				"SELECT name, email FROM identities WHERE id = ?",
-				vals![id],
-			)
-			.await?
-		}
+		Some(id) => row(db, "SELECT name, email FROM identities WHERE id = ?", vals![id]).await?,
 		None => serde_json::json!({}),
 	};
 	let res = exec(
@@ -245,25 +234,11 @@ pub async fn update(db: &Db, id: i64, u: DraftUpdate) -> Result<JsonValue> {
 		from_email = COALESCE(?, from_email), to_addr = COALESCE(?, to_addr), cc = COALESCE(?, cc), \
 		bcc = COALESCE(?, bcc), subject = COALESCE(?, subject), html = COALESCE(?, html), \
 		signed = COALESCE(?, signed), date = ? WHERE id = ? AND state = 'draft'",
-		vals![
-			u.identity_id,
-			u.from_name,
-			u.from_email,
-			u.to,
-			u.cc,
-			u.bcc,
-			u.subject,
-			u.html,
-			u.signed,
-			now(),
-			id
-		],
+		vals![u.identity_id, u.from_name, u.from_email, u.to, u.cc, u.bcc, u.subject, u.html, u.signed, now(), id],
 	)
 	.await?;
 	if res.rows_affected() == 0 {
-		return Err(Error::BadRequest(
-			"This draft is no longer editable.".into(),
-		));
+		return Err(Error::BadRequest("This draft is no longer editable.".into()));
 	}
 	refresh(db, id).await?;
 	get(db, id).await
@@ -334,9 +309,7 @@ pub async fn cancel(db: &Db, id: i64) -> Result<()> {
 	)
 	.await?;
 	if res.rows_affected() == 0 {
-		return Err(Error::BadRequest(
-			"Too late: this message is already being sent.".into(),
-		));
+		return Err(Error::BadRequest("Too late: this message is already being sent.".into()));
 	}
 	changed();
 	Ok(())

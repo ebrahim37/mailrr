@@ -5,7 +5,7 @@ use axum::{
 	http::{HeaderValue, header},
 	response::sse::{Event, KeepAlive, Sse},
 };
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use loco_rs::prelude::*;
 use serde_json::{Map, json};
 
@@ -22,24 +22,12 @@ async fn state(State(ctx): State<AppContext>) -> Result<Response> {
 	let accounts = rows(db, "SELECT id, name, email, username, host, port, notify, status, error FROM accounts ORDER BY position, id", vec![]).await?;
 	let (mut unread, mut folders_unread) = (Map::new(), Map::new());
 	for a in &accounts {
-		let filter = Filter {
-			account: a["id"].as_i64(),
-			..Default::default()
-		};
-		unread.insert(
-			a["id"].to_string(),
-			search::unread(db, filter, &vfolders).await?.into(),
-		);
+		let filter = Filter { account: a["id"].as_i64(), ..Default::default() };
+		unread.insert(a["id"].to_string(), search::unread(db, filter, &vfolders).await?.into());
 	}
 	for vf in &vfolders {
-		let filter = Filter {
-			vfolder: vf["id"].as_i64(),
-			..Default::default()
-		};
-		folders_unread.insert(
-			vf["id"].to_string(),
-			search::unread(db, filter, &vfolders).await?.into(),
-		);
+		let filter = Filter { vfolder: vf["id"].as_i64(), ..Default::default() };
+		folders_unread.insert(vf["id"].to_string(), search::unread(db, filter, &vfolders).await?.into());
 	}
 	let drafts = Filter {
 		view: Some("drafts".into()),
@@ -124,6 +112,17 @@ async fn part(
 	download(&name, &kind, data)
 }
 
+/// a stop waits for open requests to finish, so the stream ends on Ctrl+C or SIGTERM
+/// otherwise an open page would keep the server running
+async fn stopping() {
+	use tokio::signal::unix::{SignalKind, signal};
+	let mut term = signal(SignalKind::terminate()).expect("signals can be watched");
+	tokio::select! {
+		_ = tokio::signal::ctrl_c() => {}
+		_ = term.recv() => {}
+	}
+}
+
 async fn events() -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {
 	let stream = futures::stream::unfold(models::subscribe(), |mut rx| async move {
 		match rx.recv().await {
@@ -131,7 +130,7 @@ async fn events() -> Sse<impl Stream<Item = std::result::Result<Event, Infallibl
 			_ => Some((Ok(Event::default().data("change")), rx)),
 		}
 	});
-	Sse::new(stream).keep_alive(KeepAlive::default())
+	Sse::new(stream.take_until(stopping())).keep_alive(KeepAlive::default())
 }
 
 pub fn routes() -> Routes {

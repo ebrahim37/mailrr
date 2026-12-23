@@ -17,7 +17,7 @@ import {
 } from './api'
 import s from './mail.module.css'
 import type { DropdownProps, Items } from './Dropdown'
-import { Action, Advanced, Confirm, Preferences } from './Dialogs'
+import { Action, Advanced, Busy, Confirm, Preferences } from './Dialogs'
 import { serverQuery } from './search'
 
 // storage can be disabled, preferences then stay in memory
@@ -83,15 +83,21 @@ function Time({ at }: { at: number }) {
 
 // received HTML arrives sanitized and is shown in a sandbox without scripts
 // same-origin access only lets the page size the frame to its content, links open in a new tab
-function Html({ html }: { html: string }) {
+// mail without colors, tables or images reads like plain text, so it follows the theme
+// other mail is designed for a white page and gets one, whatever the theme
+// (a dark logo on a transparent background would vanish on a dark one)
+function Html({ html, theme }: { html: string; theme: string }) {
+	const plain = !/<(style|table|img)\b|\s(bgcolor|background|color)=|style="[^"]*(color|background)/i.test(html)
+	const scheme = !plain ? 'light' : theme === 'system' ? 'light dark' : theme
 	return (
 		<iframe
 			className={s.html}
+			data-plain={plain}
 			title="Message"
 			sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
 			srcDoc={
 				'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src * data:; style-src \'unsafe-inline\' *; font-src * data:">' +
-				'<base target="_blank"><style>body{margin:0;font:14.5px/1.6 system-ui,sans-serif;color:#202027;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>' +
+				`<base target="_blank"><style>:root{color-scheme:${scheme}}body{margin:0;font:14.5px/1.6 system-ui,sans-serif;color:light-dark(#202027,#f1f0f5);overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>` +
 				html
 			}
 			onLoad={(e) => {
@@ -104,6 +110,15 @@ function Html({ html }: { html: string }) {
 			}}
 		/>
 	)
+}
+
+// answers that arrive after the effect was replaced are dropped
+function latest<T>(request: Promise<T>, done: (value: T) => void, failed: (e: Error) => void) {
+	let live = true
+	request.then((v) => live && done(v), (e) => live && failed(e))
+	return () => {
+		live = false
+	}
 }
 
 function download(url: string, name: string) {
@@ -143,6 +158,8 @@ function App() {
 	const [notice, tell] = useState('')
 	const report = (e: unknown) => tell((e as Error).message)
 	const [sent, hold] = useState(false)
+	const [opening, setOpening] = useState('')
+	const [undoing, undo] = useState(false)
 	const [asking, ask] = useState<{ title: string; message: string; run: () => void }>()
 	const parts = view.split('/')
 	const box = parts.at(-1)!
@@ -191,34 +208,26 @@ function App() {
 	}, [tick])
 	useEffect(() => {
 		if (!ready) return
-		let live = true
-		api<Page>('messages?' + params + '&offset=' + start + '&limit=' + size).then(
+		return latest(
+			api<Page>('messages?' + params + '&offset=' + start + '&limit=' + size),
 			(p) => {
-				if (!live) return
 				if (!p.items.length && start) return setPage(Math.max(0, Math.ceil(p.total / size) - 1))
 				setList(p)
 				fail('')
 			},
-			(e: Error) => live && fail(e.message),
+			(e) => fail(e.message),
 		)
-		return () => {
-			live = false
-		}
 	}, [String(params), start, size, tick, ready])
 	useEffect(() => {
 		if (!shown) return setDetail(undefined)
-		let live = true
-		api<Detail>('messages/' + shown).then(
+		return latest(
+			api<Detail>('messages/' + shown),
 			(d) => {
-				if (!live) return
 				setDetail(d)
 				if (d.unread && d.id === id) act([d.id], { unread: false })
 			},
-			() => live && setDetail(null),
+			() => setDetail(null),
 		)
-		return () => {
-			live = false
-		}
 	}, [shown, tick])
 	// live updates, the server announces every change and reconnects are automatic
 	useEffect(() => {
@@ -285,7 +294,9 @@ function App() {
 		if (!url.startsWith('messages/')) setView(url)
 	}
 	function navigate(url: string) {
-		location.hash = '/' + url
+		// pushState rather than a hash change, which iOS Safari shows as a page load in the address bar
+		// back and forward still fire hashchange
+		if (location.hash !== '#/' + url) history.pushState(null, '', '#/' + url)
 		sync(url)
 		show(false)
 	}
@@ -323,11 +334,14 @@ function App() {
 		)
 		return () => clearTimeout(timer)
 	}, [notice, sent])
-	async function compose(mode = 'New message', message?: Detail) {
+	// `from` names the button that was used, so only that one shows it is busy
+	async function compose(mode = 'New message', message?: Detail, from = mode) {
 		if (draft && !sent) {
 			minimize(false)
 			return show(false)
 		}
+		if (opening) return
+		setOpening(from + (message?.id ?? ''))
 		try {
 			if (message?.state === 'failed') await api('drafts/' + message.id + '/cancel', 'POST')
 			const data = await (mode === 'Edit draft' && message
@@ -344,8 +358,11 @@ function App() {
 			tell('')
 		} catch (e) {
 			report(e)
+		} finally {
+			setOpening('')
 		}
 	}
+	const busy = (from: string, message?: Detail) => opening === from + (message?.id ?? '')
 	useEffect(() => {
 		function key(e: KeyboardEvent) {
 			if (e.key !== 'Escape' || modal || (draft && !mini) || e.defaultPrevented) return
@@ -461,7 +478,14 @@ function App() {
 			{drawer && <button className={s.scrim} aria-label="Close navigation" onClick={() => show(false)} />}
 			<aside>
 				<header>
-					<a href="#/inbox" aria-label="Mailrr unified inbox" onClick={() => mailbox('inbox')}>
+					<a
+						href="#/inbox"
+						aria-label="Mailrr unified inbox"
+						onClick={(e) => {
+							e.preventDefault()
+							mailbox('inbox')
+						}}
+					>
 						<img src="./favicon.svg" width="28" height="28" alt="" />
 						Mailrr
 					</a>
@@ -472,10 +496,9 @@ function App() {
 						onClick={() => (narrow() ? show(false) : collapse(true))}
 					/>
 				</header>
-				<button className={s.primary} onClick={() => compose()}>
-					<I.SquarePen />
+				<Busy className={s.primary} icon={I.SquarePen} busy={busy('New message')} onClick={() => compose()}>
 					Compose
-				</button>
+				</Busy>
 				<nav>
 					{link('Inbox', state?.unread.inbox || 0)}
 					{link('Starred', 0)}
@@ -691,9 +714,13 @@ function App() {
 						</p>
 					)}
 				</div>
-				<button className={s.fab + ' ' + s.primary} aria-label="Compose" onClick={() => compose()}>
-					<I.SquarePen />
-				</button>
+				<Busy
+					className={s.fab + ' ' + s.primary}
+					aria-label="Compose"
+					icon={I.SquarePen}
+					busy={busy('New message')}
+					onClick={() => compose()}
+				/>
 			</section>
 			<section className={s.reader} inert={drawer}>
 				<header>
@@ -733,7 +760,15 @@ function App() {
 									<Time at={h.time} />
 								</summary>
 								<p>
-									{h.snippet} <a href={'#/messages/' + h.id}>Open</a>
+									{h.snippet} <a
+										href={'#/messages/' + h.id}
+										onClick={(e) => {
+											e.preventDefault()
+											navigate('messages/' + h.id)
+										}}
+									>
+										Open
+									</a>
 								</p>
 							</details>
 						))}
@@ -757,7 +792,12 @@ function App() {
 								</details>
 							</div>
 							<Time at={m.time} />
-							<Action icon={I.Reply} label="Quick reply" onClick={() => compose('Reply', m)} />
+							<Action
+								icon={I.Reply}
+								label="Quick reply"
+								busy={busy('Quick reply', m)}
+								onClick={() => compose('Reply', m, 'Quick reply')}
+							/>
 						</div>
 						{(m.state === 'queued' || m.state === 'sending' || m.state === 'failed') && (
 							<div className={s.banner}>
@@ -785,7 +825,7 @@ function App() {
 								)}
 							</div>
 						)}
-						{m.text != null ? <div className={s.body}>{m.text}</div> : <Html html={m.html || ''} />}
+						{m.text != null ? <div className={s.body}>{m.text}</div> : <Html html={m.html || ''} theme={theme} />}
 						{m.attachments.length > 0 && (
 							<>
 								<h4>
@@ -814,21 +854,15 @@ function App() {
 							</>
 						)}
 						<footer>
-							{m.state === 'draft' || m.state === 'failed' ? (
-								<button onClick={() => compose('Edit draft', m)}>
-									<I.FilePen />
-									Edit draft
-								</button>
-							) : (
-								Object.entries({ Reply: I.Reply, 'Reply all': I.ReplyAll, Forward: I.Forward }).map(
-									([mode, Icon]) => (
-										<button key={mode} onClick={() => compose(mode, m)}>
-											<Icon />
-											{mode}
-										</button>
-									),
-								)
-							)}
+							{Object.entries(
+								m.state === 'draft' || m.state === 'failed'
+									? { 'Edit draft': I.FilePen }
+									: { Reply: I.Reply, 'Reply all': I.ReplyAll, Forward: I.Forward },
+							).map(([mode, icon]) => (
+								<Busy key={mode} icon={icon} busy={busy(mode, m)} onClick={() => compose(mode, m)}>
+									{mode}
+								</Busy>
+							))}
 						</footer>
 					</article>
 				) : (
@@ -877,24 +911,29 @@ function App() {
 				<div role="status" className={s.toast}>
 					{notice}
 					{sent && draft && (
-						<button
-							onClick={() =>
-								api('drafts/' + draft.data.id + '/cancel', 'POST').then(
-									() => {
+						<Busy
+							busy={undoing}
+							onClick={() => {
+								undo(true)
+								api('drafts/' + draft.data.id + '/cancel', 'POST')
+									.then(
+										() => {
+											tell('')
+											refresh()
+										},
+										(e) => {
+											write(undefined)
+											report(e)
+										},
+									)
+									.finally(() => {
 										hold(false)
-										tell('')
-										refresh()
-									},
-									(e) => {
-										hold(false)
-										write(undefined)
-										report(e)
-									},
-								)
-							}
+										undo(false)
+									})
+							}}
 						>
 							Undo
-						</button>
+						</Busy>
 					)}
 				</div>
 			)}
