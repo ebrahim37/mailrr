@@ -735,23 +735,24 @@ async fn notify_new(db: &Db, a: &Account, id: i64) {
 	} else {
 		a.name.clone()
 	};
-	// only a nickname, an address would crowd out the subject
-	let subject = if a.name.is_empty() {
-		text(&m, "subject")
+	// only a nickname, an address would crowd out the sender
+	let titled = if a.name.is_empty() {
+		sender.clone()
 	} else {
-		format!("{} ({})", text(&m, "subject"), a.name)
+		format!("{sender} ({})", a.name)
 	};
 	let (title, message) = match st.ntfy_content.as_str() {
 		"full" => (
-			sender,
+			titled,
 			format!(
-				"{subject}\n{}",
+				"{}\n{}",
+				text(&m, "subject"),
 				text(&m, "snippet").chars().take(140).collect::<String>()
 			),
 		),
 		"sender" => (sender, format!("New email · {account}")),
 		"minimal" => ("New email".into(), account),
-		_ => (sender, subject),
+		_ => (titled, text(&m, "subject")),
 	};
 	let body = serde_json::json!({
 		"topic": st.ntfy_topic, "title": title, "message": message, "tags": ["envelope"],

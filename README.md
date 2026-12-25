@@ -72,8 +72,8 @@ There's no config file: everything else is compiled in from `backend/src/config.
 
 | Value | Notification shows |
 |---|---|
-| `full` | Sender, subject (account name) and preview |
-| `subject` | Sender and subject (account name) |
+| `full` | Sender (account name), subject and preview |
+| `subject` | Sender (account name) and subject |
 | `sender` | Sender and the account |
 | `minimal` | "New email" and the account |
 
