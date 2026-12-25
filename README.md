@@ -35,7 +35,7 @@ Everything is set up under Settings.
 | iCloud | `imap.mail.me.com:993` | `smtp.mail.me.com:587` | [App-specific password](https://account.apple.com) |
 | Other | Your provider's IMAPS host, port 993 | Port 465 (TLS) or 587 (STARTTLS) | |
 
-A **transport** is an SMTP server or a Resend API key. Most SMTP servers don't keep a copy of what you send, so set "Save sent mail to" to the account whose Sent folder should get one. Leave it off for Gmail, which saves sent mail itself. Mail sent through Resend is kept only in Mailrr.
+A **transport** is an SMTP server or a Resend API key. Most SMTP servers don't keep a copy of what you send, so set "Sent folder" to the account that should get a copy. Leave it off for Gmail, which saves sent mail itself. Mail sent through Resend is kept only in Mailrr.
 
 An **identity** is a From address with a name, an optional reply-to, a signature and the transport it sends through. Replies come from the identity the original was addressed to. A Resend identity can change the part before the `@` for one message, as long as it stays on the verified domain.
 
@@ -52,7 +52,8 @@ Search operators (Advanced search writes them for you):
 | `MAILRR_DATA` | `data` | Directory for `mailrr.sqlite` and `secret.key` |
 | `MAILRR_BASE_URL` | `http://localhost:5173` (dev), `http://localhost:5150` (container) | The URL you open Mailrr at. Its host is allowed, and notifications link to it. |
 | `MAILRR_SECRET_KEY` | (generated) | Base64 of 32 bytes. Encrypts stored passwords and API keys. Make one with `openssl rand -base64 32`. Without it, Mailrr creates `secret.key` in the data directory. |
-| `PORT` / `BINDING` | `5150` / `127.0.0.1` (dev), `0.0.0.0` (container) | Listening address |
+| `PORT` | `5150` | Listening port |
+| `BINDING` | `127.0.0.1` (dev), `0.0.0.0` (container) | Listening address |
 | `MAILRR_FRONTEND` | `../frontend/dist` (dev), `/app/frontend` (container) | Built web app |
 | `MAILRR_UNDO_SECONDS` | `10` | Undo-send delay |
 | `MAILRR_BODY_DAYS` | `90` | Message bodies newer than this many days are downloaded during sync. Older ones are fetched when opened. `0` downloads all. |
@@ -76,7 +77,7 @@ There's no config file: everything else is compiled in from `backend/src/config.
 | `sender` | Sender only |
 | `minimal` | "New email" and the account |
 
-Only new, unread inbox mail is announced, never during an account's first sync, and it can be turned off per account. Tapping a notification opens the message.
+Only new, unread inbox mail is announced, never during an account's first sync, and it can be turned off per account. An account can also mark each message as read once ntfy accepts its notification. Tapping a notification opens the message.
 
 ## Building
 

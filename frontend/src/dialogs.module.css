@@ -7,16 +7,27 @@
 	border-radius: 13px;
 }
 .surface {
-	padding: 0 20px 20px;
+	padding: 0 20px;
 }
 .modal::backdrop {
 	background: #10102155;
 }
+/* the dialog scrolls, its header and footer stay in view */
+.modal header,
+.modal footer {
+	position: sticky;
+	z-index: 1;
+	background: var(--bg);
+}
 .modal header {
+	top: 0;
 	font-size: 16px;
 	letter-spacing: -0.03em;
 	border-bottom: 1px solid var(--line);
-	margin-bottom: 14px;
+}
+/* the gap under the header belongs to the body, so scrolled content stops at the header */
+.modal header + * {
+	margin-top: 14px;
 }
 .modal footer,
 .content > *,
@@ -134,7 +145,8 @@
 	margin: 12px 0 16px;
 }
 .modal footer {
-	padding-top: 14px;
+	bottom: 0;
+	padding-block: 14px 20px;
 	border-top: 1px solid var(--line);
 	margin-top: 10px;
 }
@@ -345,11 +357,18 @@
 }
 .bare header {
 	border-bottom: 0;
-	margin-bottom: 4px;
 }
+.bare header + * {
+	margin-top: 12px;
+}
+.bare header + .message {
+	margin-top: 4px;
+}
+/* without a line, the gap above the footer is padding, so scrolled content stops short of the buttons */
 .bare footer {
 	border-top: 0;
-	padding-top: 10px;
+	margin-top: 0;
+	padding-top: 20px;
 }
 .message {
 	margin: 0 0 4px;

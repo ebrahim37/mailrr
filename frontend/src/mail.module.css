@@ -759,9 +759,16 @@ dialog,
 	box-shadow: var(--float);
 	color: var(--ink);
 }
+.menu {
+	max-height: var(--available-height);
+	overflow-y: auto;
+}
 .menuTitle {
+	position: sticky;
+	top: -5px;
 	display: block;
 	padding: 6px 12px;
+	background: var(--bg);
 }
 .menu [role='menuitemradio'] {
 	display: flex;

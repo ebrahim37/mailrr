@@ -246,7 +246,7 @@ function fields(table: string, state: State): Field[] {
 			{ key: 'port', label: 'Port', type: 'number' },
 			{ key: 'username', label: 'Username', hint: 'Same as email' },
 			{ key: 'password', label: 'Password', type: 'password', hint: 'Unchanged' },
-			{ key: 'notify', label: 'Notify about new mail', type: 'check' },
+			{ key: 'notify', label: 'New mail', options: [[0, 'Don’t notify'], [1, 'Notify'], [2, 'Notify and mark as read']] },
 		],
 		transports: [
 			{ key: 'name', label: 'Name' },
@@ -257,7 +257,7 @@ function fields(table: string, state: State): Field[] {
 			{ key: 'secret', label: 'Password', type: 'password', hint: 'Unchanged', when: smtp },
 			{ key: 'secret', label: 'API key', type: 'password', hint: 'Unchanged', when: (v: Values) => !smtp(v) },
 			{ key: 'domain', label: 'Domain', hint: 'Verified sending domain', when: (v: Values) => !smtp(v) },
-			{ key: 'copy_to', label: 'Save sent mail to', options: [['', 'Don’t save'], ...accounts], when: smtp },
+			{ key: 'copy_to', label: 'Sent folder', options: [['', 'Don’t save'], ...accounts], when: smtp },
 		],
 		identities: [
 			{ key: 'name', label: 'Name' },
@@ -430,7 +430,7 @@ export function Preferences({ state, changed, close }: { state: State; changed: 
 		</p>
 	)
 	return (
-		<Modal title="Settings" close={close}>
+		<Modal title="Settings" close={close} bare={!!edit}>
 			{edit ? (
 				<Editor
 					edit={edit}

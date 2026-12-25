@@ -222,31 +222,51 @@ function App() {
 		if (!shown) return setDetail(undefined)
 		return latest(
 			api<Detail>('messages/' + shown),
-			(d) => {
-				setDetail(d)
-				if (d.unread && d.id === id) act([d.id], { unread: false })
-			},
+			setDetail,
 			() => setDetail(null),
 		)
 	}, [shown, tick])
-	// live updates, the server announces every change and reconnects are automatic
+	// keyed on the open id, not the fetch, so opening the message already in the reading pane marks it too
+	// and a refetch after "mark as unread" does not undo it
 	useEffect(() => {
-		const events = new EventSource('api/events')
+		if (m?.unread && m.id === id) act([id], { unread: false })
+	}, [id, m?.id])
+	// live updates, the server announces every change
+	// iOS drops the stream in a background tab without reconnecting, or leaves it open but dead,
+	// so a visible tab always gets a fresh one
+	useEffect(() => {
+		let events: EventSource | undefined
 		let timer = 0
-		events.onmessage = () => {
-			clearTimeout(timer)
-			timer = setTimeout(refresh, 250)
+		let retry = 0
+		function connect() {
+			events?.close()
+			clearTimeout(retry)
+			const stream = (events = new EventSource('api/events'))
+			stream.onmessage = () => {
+				clearTimeout(timer)
+				timer = setTimeout(refresh, 250)
+			}
+			stream.onerror = () => {
+				setOnline(false)
+				// the browser only retries on its own while the stream is CONNECTING
+				if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, 5000)
+			}
+			stream.onopen = () => {
+				setOnline(true)
+				refresh()
+			}
 		}
-		events.onerror = () => setOnline(false)
-		events.onopen = () => {
-			setOnline(true)
-			refresh()
-		}
-		const visible = () => document.visibilityState === 'visible' && refresh()
+		connect()
+		const visible = () => document.visibilityState === 'visible' && connect()
+		const restored = (e: PageTransitionEvent) => e.persisted && connect()
 		document.addEventListener('visibilitychange', visible)
+		addEventListener('pageshow', restored)
 		return () => {
-			events.close()
+			events?.close()
+			clearTimeout(timer)
+			clearTimeout(retry)
 			document.removeEventListener('visibilitychange', visible)
+			removeEventListener('pageshow', restored)
 		}
 	}, [])
 

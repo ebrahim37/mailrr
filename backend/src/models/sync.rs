@@ -40,7 +40,8 @@ pub struct Account {
 	pub password: String,
 	pub host: String,
 	pub port: i64,
-	pub notify: bool,
+	/// 0 off, 1 notify, 2 notify and mark as read
+	pub notify: i64,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -706,7 +707,7 @@ pub async fn append_sent(db: &Db, account_id: i64, raw: &[u8]) -> Result<()> {
 
 async fn notify_new(db: &Db, a: &Account, id: i64) {
 	let st = settings();
-	if st.ntfy_topic.is_empty() || !a.notify {
+	if st.ntfy_topic.is_empty() || a.notify == 0 {
 		return;
 	}
 	// claiming the message first means reconnects and restarts never notify twice
@@ -758,12 +759,25 @@ async fn notify_new(db: &Db, a: &Account, id: i64) {
 	if !st.ntfy_token.is_empty() {
 		request = request.bearer_auth(&st.ntfy_token);
 	}
+	let (db, mark_read) = (db.clone(), a.notify == 2);
 	tokio::spawn(async move {
 		match request
 			.send()
 			.await
 			.and_then(reqwest::Response::error_for_status)
 		{
+			Ok(_) if mark_read => {
+				let read = mail::Action {
+					ids: vec![id],
+					unread: Some(false),
+					star: None,
+					to: None,
+					delete: None,
+				};
+				if let Err(e) = mail::act(&db, read).await {
+					tracing::warn!("marking notified message {id} as read failed: {e}");
+				}
+			}
 			Ok(_) => {}
 			Err(e) => tracing::warn!("ntfy notification failed: {e}"),
 		}
