@@ -515,9 +515,9 @@ export function Preferences({ state, changed, close }: { state: State; changed: 
 								{state.vfolders.map((f, i) => (
 									<label key={f.id}>
 										<I.Folder style={{ color: f.color || folderColors[i % folderColors.length] }} />
-										<span>
+										<span className={s.clip}>
 											{f.name}
-											<small>{f.recipients || f.query}</small>
+											<small title={f.recipients || f.query}>{f.recipients || f.query}</small>
 										</span>
 										<input
 											aria-label={'Keep ' + f.name + ' in inbox'}

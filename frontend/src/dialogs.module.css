@@ -218,6 +218,15 @@
 	display: block;
 	margin-top: 3px;
 }
+/* a long address list is cut short rather than pushing the columns after it */
+.content .clip {
+	min-width: 0;
+}
+.clip small {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
 .content .columns {
 	min-height: 40px;
 	color: var(--muted);
