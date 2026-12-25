@@ -72,9 +72,9 @@ There's no config file: everything else is compiled in from `backend/src/config.
 
 | Value | Notification shows |
 |---|---|
-| `full` | Sender, subject and preview |
-| `subject` | Sender and subject |
-| `sender` | Sender only |
+| `full` | Sender, subject (account name) and preview |
+| `subject` | Sender and subject (account name) |
+| `sender` | Sender and the account |
 | `minimal` | "New email" and the account |
 
 Only new, unread inbox mail is announced, never during an account's first sync, and it can be turned off per account. An account can also mark each message as read once ntfy accepts its notification. Tapping a notification opens the message.

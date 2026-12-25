@@ -121,7 +121,8 @@ export function timeLabel(ms: number) {
 	const date = new Date(ms)
 	if (date.toDateString() === day(0)) return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 	if (date.toDateString() === day(1)) return 'Yesterday'
-	return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+	const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+	return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year })
 }
 
 export function size(bytes: number) {
