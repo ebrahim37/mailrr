@@ -79,15 +79,20 @@ There's no config file: everything else is compiled in from `backend/src/config.
 
 Only new, unread inbox mail is announced, never during an account's first sync, and it can be turned off per account. An account can also mark each message as read once ntfy accepts its notification. Tapping a notification opens the message.
 
+Who can read a notification depends on the ntfy server. On the default `https://ntfy.sh`, ntfy.sh receives the plain text, and it can pass through Google's and Apple's push services on its way to a phone. On your own server with `upstream-base-url` set, only the message ID and a hash of the topic go through ntfy.sh and Apple, and the phone fetches the text from your server.
+
 ## Building
 
 ```sh
 ./build.sh               # static binaries for x86-64 and arm64
 ./build.sh --x86         # only one of them (or --arm)
 ./build.sh --container   # also the image localhost/mailrr for both (add --x86 or --arm for one)
+./build.sh --publish     # also pushes it to ghcr.io/<owner>/mailrr:latest
 ```
 
-Only podman is needed. Binaries end up in `backend/objects/target-{x86,arm}/<target>/release/mailrr`. `backend/objects/` also caches the toolchain, crates and build output, and is safe to delete.
+Only podman is needed, and curl for `--publish`. Binaries end up in `backend/objects/target-{x86,arm}/<target>/release/mailrr`. `backend/objects/` also caches the toolchain, crates and build output, and is safe to delete.
+
+`--publish` logs in with `ghcr.token` in the repository root, which git ignores: a [classic token](https://github.com/settings/tokens) with only `write:packages`. A new package is private until you change its visibility on GitHub.
 
 To run a binary outside the container, build the web app first (`cd frontend && npm run build`):
 

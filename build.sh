@@ -1,10 +1,13 @@
 #!/bin/sh
-# usage: ./build.sh [--x86] [--arm] [--container] [--test]   (both architectures when neither is given)
+# usage: ./build.sh [--x86] [--arm] [--container] [--publish] [--test]   (both architectures when neither is given)
 #
 # --test lints the server and runs its tests, before anything else is built
 # on its own it builds nothing more
 #
 # --container also builds the image localhost/mailrr, one name covering every architecture
+#
+# --publish also pushes that image to ghcr.io/<owner>/mailrr:latest, the owner being the token's GitHub user
+# it logs in with ghcr.token, a classic GitHub token with only write:packages, which git ignores
 #
 # backend/objects/ is the cache: the Rust toolchain (rustup/) and crates (cargo/), shared, compiled
 # code per architecture (target-x86/, target-arm/) and the web packages (npm/)
@@ -12,13 +15,14 @@
 set -eu
 cd "$(dirname "$0")"
 
-archs='' container='' test=''
+archs='' container='' publish='' test=''
 for a in "$@"; do
 	case $a in
 	--x86 | --arm) archs="$archs ${a#--}" ;;
 	--container) container=1 ;;
+	--publish) container=1 publish=1 ;;
 	--test) test=1 ;;
-	*) echo "usage: ./build.sh [--x86] [--arm] [--container] [--test]" >&2; exit 2 ;;
+	*) echo "usage: ./build.sh [--x86] [--arm] [--container] [--publish] [--test]" >&2; exit 2 ;;
 	esac
 done
 
@@ -39,6 +43,16 @@ cross() {
 		'"$2" cross "$t"
 		# cross is only the name shown in errors ($0), the target is $1
 }
+
+if [ "$publish" ]; then
+	[ -s ghcr.token ] || { echo "--publish needs ghcr.token, a GitHub token with write:packages" >&2; exit 1; }
+	token=$(tr -d '[:space:]' <ghcr.token)
+	# the header goes through stdin so the token stays out of the process list
+	owner=$(printf 'Authorization: Bearer %s\n' "$token" | curl -fsS -H @- https://api.github.com/user |
+		grep -o '"login": *"[^"]*"' | head -n 1 | cut -d '"' -f 4 | tr A-Z a-z)
+	[ "$owner" ] || { echo "GitHub did not accept ghcr.token" >&2; exit 1; }
+	printf %s "$token" | podman login ghcr.io -u "$owner" --password-stdin
+fi
 
 mkdir -p backend/objects
 [ -f backend/objects/.gitignore ] || echo '*' > backend/objects/.gitignore
@@ -69,3 +83,5 @@ if [ "$container" ]; then
 	podman manifest rm localhost/mailrr >/dev/null 2>&1 || podman untag localhost/mailrr 2>/dev/null || true
 	podman build --platform "$platforms" --manifest localhost/mailrr -f Containerfile "$image"
 fi
+
+[ -z "$publish" ] || podman manifest push --all localhost/mailrr "docker://ghcr.io/$owner/mailrr:latest"
