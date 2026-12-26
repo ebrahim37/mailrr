@@ -4,6 +4,23 @@ A self-hosted mail client for one person with several mailboxes. Gmail, iCloud a
 
 Accounts sync over IMAP with IDLE push, and changes made in other clients (flags, moves, deletions) show up in Mailrr. Virtual folders are saved searches over recipient and delivery headers, handy for aliases and forwarded addresses, and they never change anything on the server. Sent mail goes through an outbox, which gives you undo send, scheduled sending and retries that never send twice. New mail can be announced through [ntfy](https://ntfy.sh).
 
+![Mailrr with a thread open, desktop](screenshots/desktop-light.png)
+
+<p>
+	<img src="screenshots/mobile-inbox.png" alt="Inbox on a phone" width="32%">
+	<img src="screenshots/mobile-message.png" alt="A message on a phone" width="32%">
+	<img src="screenshots/mobile-menu-dark.png" alt="Navigation on a phone, dark theme" width="32%">
+</p>
+
+<details>
+<summary>More screenshots</summary>
+
+![Dark theme with attachments](screenshots/desktop-dark.png)
+![Replying in the compose window](screenshots/desktop-compose.png)
+![Virtual folders and folder settings](screenshots/desktop-settings.png)
+
+</details>
+
 > **Mailrr has no login.** Anyone who can reach it can read and send your mail, so keep it on a private network such as Tailscale, or put your own authentication in front of it. It does refuse requests for other hostnames and cross-site requests, but that isn't access control.
 
 ## Development
@@ -34,6 +51,8 @@ Everything is set up under Settings.
 | Gmail | `imap.gmail.com:993` | `smtp.gmail.com:587` | [App password](https://myaccount.google.com/apppasswords) |
 | iCloud | `imap.mail.me.com:993` | `smtp.mail.me.com:587` | [App-specific password](https://account.apple.com) |
 | Other | Your provider's IMAPS host, port 993 | Port 465 (TLS) or 587 (STARTTLS) | |
+
+Only Gmail, iCloud and Resend have been tested so far, but other IMAP and SMTP servers will likely work too.
 
 A **transport** is an SMTP server or a Resend API key. Most SMTP servers don't keep a copy of what you send, so set "Sent folder" to the account that should get a copy. Leave it off for Gmail, which saves sent mail itself. Mail sent through Resend is kept only in Mailrr.
 
