@@ -18,7 +18,10 @@ use async_imap::{
 };
 use futures::TryStreamExt;
 use loco_rs::{Error, Result};
-use sea_orm::{ConnectionTrait, FromQueryResult, TransactionTrait};
+use sea_orm::{
+	ConnectionTrait, DatabaseTransaction, FromQueryResult, SqliteTransactionMode, TransactionOptions,
+	TransactionTrait,
+};
 use tokio::{
 	net::TcpStream,
 	sync::Notify,
@@ -30,6 +33,16 @@ use tokio_rustls::{TlsConnector, client::TlsStream, rustls};
 use super::{Db, changed, decrypt, exec, mail, now, row, rows, scalar, settings, text};
 
 type Imap = async_imap::Session<TlsStream<TcpStream>>;
+
+/// a plain BEGIN reads first and fails at once with "database is locked" when another account's
+/// sync wrote in the meantime, IMMEDIATE takes the write lock up front and waits out busy_timeout
+async fn write(db: &Db) -> Result<DatabaseTransaction> {
+	let options = TransactionOptions {
+		sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+		..Default::default()
+	};
+	Ok(db.begin_with_options(options).await?)
+}
 
 #[derive(Debug, Clone, FromQueryResult)]
 pub struct Account {
@@ -485,7 +498,7 @@ async fn sync_folder(db: &Db, a: &Account, s: &mut Imap, f: &Folder, caps: &Caps
 		_ => vec![],
 	};
 	if !changes.is_empty() && !waiting {
-		let txn = db.begin().await?;
+		let txn = write(db).await?;
 		for it in changes {
 			let (unread, starred) = flags(&it.flags);
 			let sql = "UPDATE messages SET unread = ?, starred = ? WHERE id = (SELECT message_id FROM locations WHERE folder_id = ? AND uid = ?) AND (unread <> ? OR starred <> ?)";
@@ -554,7 +567,7 @@ async fn fetch_batch(
 	// larger messages are downloaded when opened rather than during sync
 	let eager = settings().body_max_mb.saturating_mul(1_000_000);
 	let (mut wanted, mut fresh) = (vec![], vec![]);
-	let txn = db.begin().await?;
+	let txn = write(db).await?;
 	for it in &items {
 		let (unread, starred) = flags(&it.flags);
 		let incoming = mail::Incoming {
@@ -591,7 +604,7 @@ async fn fetch_batch(
 		let ids: HashMap<u32, i64> = chunk.iter().map(|&(uid, id, _)| (uid, id)).collect();
 		let set = ids.keys().map(u32::to_string).collect::<Vec<_>>().join(",");
 		let bodies = fetch(s, &format!("UID FETCH {set} (UID BODY.PEEK[])")).await?;
-		let txn = db.begin().await?;
+		let txn = write(db).await?;
 		for it in bodies {
 			if let (Some(id), Some(raw)) = (ids.get(&it.uid), it.body) {
 				mail::store_body(&txn, *id, &raw).await?;
