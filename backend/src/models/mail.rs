@@ -523,7 +523,9 @@ pub async fn act(db: &Db, a: Action) -> Result<()> {
 pub async fn collect_orphans(db: &impl ConnectionTrait, account: i64) -> Result<()> {
 	if !sync::pending(db, account).await? {
 		let sql = "DELETE FROM messages WHERE account_id = ? AND state IS NULL AND id NOT IN (SELECT message_id FROM locations)";
-		exec(db, sql, vals![account]).await?;
+		if exec(db, sql, vals![account]).await?.rows_affected() > 0 {
+			changed();
+		}
 	}
 	Ok(())
 }

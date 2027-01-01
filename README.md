@@ -96,7 +96,7 @@ There's no config file: everything else is compiled in from `backend/src/config.
 | `sender` | Sender and the account |
 | `minimal` | "New email" and the account |
 
-Only new, unread inbox mail is announced, never during an account's first sync, and it can be turned off per account. An account can also mark each message as read once ntfy accepts its notification. Tapping a notification opens the message.
+Only new, unread inbox mail is announced, never during an account's first sync, and it can be turned off per account. Notifications with `full` content can wait for the message preview; the other modes don't wait for body downloads. An account can also mark each message as read once ntfy accepts its notification. Tapping a notification opens the message.
 
 Who can read a notification depends on the ntfy server. On the default `https://ntfy.sh`, ntfy.sh receives the plain text, and it can pass through Google's and Apple's push services on its way to a phone. On your own server with `upstream-base-url` set, only the message ID and a hash of the topic go through ntfy.sh and Apple, and the phone fetches the text from your server.
 
@@ -143,7 +143,7 @@ Publish the port only on localhost or your Tailscale address (`-p 100.x.y.z:5150
 ## Limitations
 
 - Drafts stay in Mailrr and don't sync to the server's Drafts folder.
-- Servers without IMAP IDLE are checked every 5 minutes instead of pushing.
+- IMAP IDLE normally brings in inbox mail as soon as the server announces it. A one-minute Inbox check catches missed push events. Mailrr also checks all folders periodically (every 20 minutes with IDLE, every 5 minutes without it).
 - Conversations are grouped by Gmail's thread IDs or `References`/`In-Reply-To`, never by subject.
 - Bodies older than `MAILRR_BODY_DAYS` or larger than `MAILRR_BODY_MAX_MB` download when first opened, so the server has to be reachable, and only downloaded bodies are full-text searchable. The limits apply to newly synced mail, so set them before the first sync.
 - Remote images load by default, so senders can tell when you opened a message.

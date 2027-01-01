@@ -1,10 +1,8 @@
 //! IMAP synchronization, each account runs inside the app process:
 //! - a syncer holding one connection, which applies queued mailbox changes, then reconciles every
 //!   folder incrementally (UIDVALIDITY, UID ranges, CONDSTORE flag changes)
-//! - IDLE watchers (push, no polling) on the Inbox and on All Mail or Sent, which wake the syncer
-//!   as soon as the server reports a change
-//!
-//! IDLE is renewed every 20 minutes, which also reconciles folders that have no watcher
+//! - IDLE watchers on Inbox and All Mail or Sent wake the syncer when the server reports a change
+//! - periodic Inbox and full checks catch missed push events and changes in unwatched folders
 use std::{
 	collections::{HashMap, HashSet},
 	sync::{Arc, LazyLock, Mutex, OnceLock},
@@ -19,14 +17,14 @@ use async_imap::{
 use futures::TryStreamExt;
 use loco_rs::{Error, Result};
 use sea_orm::{
-	ConnectionTrait, DatabaseTransaction, FromQueryResult, SqliteTransactionMode, TransactionOptions,
-	TransactionTrait,
+	ConnectionTrait, DatabaseTransaction, FromQueryResult, SqliteTransactionMode,
+	TransactionOptions, TransactionTrait,
 };
 use tokio::{
 	net::TcpStream,
 	sync::Notify,
 	task::JoinSet,
-	time::{sleep, timeout},
+	time::{Instant, sleep, timeout},
 };
 use tokio_rustls::{TlsConnector, client::TlsStream, rustls};
 
@@ -80,7 +78,11 @@ struct Caps {
 /// bodies fetched in one command stop growing past this size, bounding memory during sync
 const BODY_CHUNK: u64 = 16 << 20;
 const BATCH: usize = 100;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const IDLE_RENEW: Duration = Duration::from_secs(20 * 60);
+const INBOX_CHECK: Duration = Duration::from_secs(60);
+const FULL_CHECK: Duration = Duration::from_secs(20 * 60);
+const FULL_CHECK_WITHOUT_IDLE: Duration = Duration::from_secs(5 * 60);
 
 static DB: OnceLock<Db> = OnceLock::new();
 type Syncer = (Arc<Notify>, tokio::task::JoinHandle<()>);
@@ -118,7 +120,7 @@ pub fn wake(account: i64) {
 async fn t<T, E: std::fmt::Display>(
 	f: impl Future<Output = std::result::Result<T, E>>,
 ) -> Result<T> {
-	within(Duration::from_secs(120), f).await
+	within(COMMAND_TIMEOUT, f).await
 }
 
 async fn within<T, E: std::fmt::Display>(
@@ -146,7 +148,12 @@ pub async fn connect(a: &Account) -> Result<Imap> {
 	let mut client = async_imap::Client::new(tls);
 	t(client.read_response()).await?;
 	let password = decrypt(&a.password)?;
-	let login = async { client.login(&a.username, &password).await.map_err(|(e, _)| format!("Sign-in failed: {e}")) };
+	let login = async {
+		client
+			.login(&a.username, &password)
+			.await
+			.map_err(|(e, _)| format!("Sign-in failed: {e}"))
+	};
 	within(Duration::from_secs(60), login).await
 }
 
@@ -160,42 +167,83 @@ async fn set_status(db: &Db, id: i64, status: &str, error: Option<String>) {
 
 async fn syncer(db: Db, account: Account, wake: Arc<Notify>) {
 	let (mut session, mut watchers, mut backoff) = (None, JoinSet::new(), 5);
+	let mut full = true;
+	let mut next_full = Instant::now();
 	set_status(&db, account.id, "syncing", None).await;
 	loop {
-		match pass(&db, &account, &mut session, &mut watchers, &wake).await {
+		let refresh_folders = session.is_none() || Instant::now() >= next_full;
+		full |= refresh_folders;
+		let result = async {
+			if session.is_none() {
+				session = Some(open_session(&account).await?);
+			}
+			let (s, caps) = session.as_mut().expect("connected");
+			apply_ops(&db, account.id, s, caps).await?;
+			if refresh_folders {
+				discover(&db, account.id, s).await?;
+			}
+			// Gmail's Starred and Important are views of mail already synchronized elsewhere.
+			let sql = "SELECT * FROM folders WHERE account_id = ? AND (? OR role = 'inbox') \
+				AND role IS NOT 'flagged' AND role IS NOT 'important' ORDER BY (role IS 'inbox') DESC, id";
+			let folders = Folder::find_by_statement(super::stmt(sql, vals![account.id, full]))
+				.all(&db)
+				.await?;
+			if full && caps.idle && watchers.is_empty() {
+				let find = |role| folders.iter().find(|f| f.role.as_deref() == Some(role));
+				for f in find("inbox")
+					.into_iter()
+					.chain(find("all").or_else(|| find("sent")))
+				{
+					watchers.spawn(watch(account.clone(), f.path.clone(), wake.clone()));
+				}
+			}
+			for f in &folders {
+				if sync_folder(&db, &account, s, f, caps, full).await? && !full {
+					// Messages removed from Inbox may have moved to another folder.
+					wake.notify_one();
+				}
+			}
+			if full {
+				mail::collect_orphans(&db, account.id).await?;
+			}
+			Ok::<_, Error>(())
+		}
+		.await;
+		match result {
 			Ok(()) => {
 				set_status(&db, account.id, "ok", None).await;
 				backoff = 5;
-				let _ = timeout(IDLE_RENEW * 2, wake.notified()).await;
-				sleep(Duration::from_millis(400)).await; // coalesce bursts of server events
+				if refresh_folders {
+					let (_, caps) = session.as_ref().expect("connected");
+					let interval = if caps.idle {
+						FULL_CHECK
+					} else {
+						FULL_CHECK_WITHOUT_IDLE
+					};
+					next_full = Instant::now() + interval;
+				}
+				full = wait_for_check(next_full, &wake).await;
 			}
 			Err(e) => {
 				tracing::warn!(account = account.id, "sync failed: {e}");
 				session = None;
 				set_status(&db, account.id, "error", Some(e.to_string())).await;
 				let _ = timeout(Duration::from_secs(backoff), wake.notified()).await;
-				backoff = (backoff * 2).min(600);
+				backoff = (backoff * 2).min(INBOX_CHECK.as_secs());
 			}
 		}
 	}
 }
 
-async fn pass(
-	db: &Db,
-	a: &Account,
-	session: &mut Option<Imap>,
-	watchers: &mut JoinSet<()>,
-	wake: &Arc<Notify>,
-) -> Result<()> {
-	if let Some(s) = session.as_mut()
-		&& t(s.noop()).await.is_err()
-	{
-		*session = None;
-	}
-	if session.is_none() {
-		*session = Some(connect(a).await?);
-	}
-	let s = session.as_mut().expect("connected");
+/// Push, local actions, and the full-check deadline reconcile all folders.
+/// Otherwise the one-minute timeout checks only Inbox.
+async fn wait_for_check(next_full: Instant, wake: &Notify) -> bool {
+	let delay = INBOX_CHECK.min(next_full.saturating_duration_since(Instant::now()));
+	timeout(delay, wake.notified()).await.is_ok() || Instant::now() >= next_full
+}
+
+async fn open_session(a: &Account) -> Result<(Imap, Caps)> {
+	let mut s = connect(a).await?;
 	let caps = t(s.capabilities()).await?;
 	let has = |c: &str| caps.has_str(c);
 	let caps = Caps {
@@ -206,60 +254,48 @@ async fn pass(
 		mv: has("MOVE"),
 		uidplus: has("UIDPLUS"),
 	};
-	apply_ops(db, a.id, s, &caps).await?;
-	let folders = discover(db, a.id, s).await?;
-	if watchers.is_empty() {
-		let watched = folders
-			.iter()
-			.filter(|f| f.role.as_deref() == Some("inbox"));
-		let other = folders
-			.iter()
-			.find(|f| f.role.as_deref() == Some("all"))
-			.or_else(|| folders.iter().find(|f| f.role.as_deref() == Some("sent")));
-		for (i, f) in watched.chain(other).enumerate() {
-			watchers.spawn(watch(
-				a.clone(),
-				f.path.clone(),
-				wake.clone(),
-				caps.idle,
-				i == 0,
-			));
-		}
-	}
-	for f in &folders {
-		// Gmail's Starred and Important are views of mail already synchronized elsewhere
-		if matches!(f.role.as_deref(), Some("flagged" | "important")) {
-			continue;
-		}
-		sync_folder(db, a, s, f, &caps).await?;
-	}
-	mail::collect_orphans(db, a.id).await
+	Ok((s, caps))
 }
 
-async fn watch(a: Account, path: String, wake: Arc<Notify>, idle: bool, renew_wakes: bool) {
+async fn watch(a: Account, path: String, wake: Arc<Notify>) {
 	let mut backoff = 5;
 	loop {
 		let result: Result<()> = async {
-			if !idle {
-				// only for servers without IDLE support
-				sleep(Duration::from_secs(300)).await;
-				wake.notify_one();
-				return Ok(());
-			}
+			use async_imap::extensions::idle::IdleResponse;
 			let mut s = connect(&a).await?;
-			t(s.select(&path)).await?;
+			t(s.examine(&path)).await?;
+			let unsolicited = s.unsolicited_responses.clone();
+			let mut reconnect = true;
 			loop {
 				let mut handle = s.idle();
 				t(handle.init()).await?;
-				let (event, _stop) = handle.wait_with_timeout(IDLE_RENEW);
-				let event = event.await.map_err(|e| Error::string(&e.to_string()))?;
-				s = t(handle.done()).await?;
-				backoff = 5;
-				if renew_wakes
-					|| !matches!(event, async_imap::extensions::idle::IdleResponse::Timeout)
-				{
+				// The library queues mailbox responses that arrive during DONE or IDLE setup.
+				let mut catch_up = reconnect;
+				while unsolicited.try_recv().is_ok() {
+					catch_up = true;
+				}
+				if catch_up {
 					wake.notify_one();
 				}
+				reconnect = false;
+				let event = {
+					let (event, _stop) = handle.wait();
+					// Enforce renewal even if the server keeps sending keepalives.
+					timeout(IDLE_RENEW, event).await
+				};
+				match event {
+					Ok(Ok(IdleResponse::NewData(_))) => {
+						tracing::debug!(account = a.id, "IMAP push woke syncer");
+						wake.notify_one(); // don't wait for DONE on this separate connection
+					}
+					Ok(Ok(IdleResponse::ManualInterrupt)) => {
+						return Err(Error::string("IDLE stream closed"));
+					}
+					Ok(Err(e)) => return Err(Error::string(&e.to_string())),
+					Ok(Ok(IdleResponse::Timeout)) | Err(_) => {}
+				}
+				s = t(handle.done()).await?;
+				backoff = 5;
 			}
 		}
 		.await;
@@ -271,7 +307,7 @@ async fn watch(a: Account, path: String, wake: Arc<Notify>, idle: bool, renew_wa
 	}
 }
 
-async fn discover(db: &Db, account: i64, s: &mut Imap) -> Result<Vec<Folder>> {
+async fn discover(db: &Db, account: i64, s: &mut Imap) -> Result<()> {
 	let names: Vec<_> = t(async {
 		s.list(Some(""), Some("*"))
 			.await?
@@ -330,10 +366,7 @@ async fn discover(db: &Db, account: i64, s: &mut Imap) -> Result<Vec<Folder>> {
 		vals![account, serde_json::Value::from(paths).to_string()],
 	)
 	.await?;
-	let sql = "SELECT * FROM folders WHERE account_id = ? ORDER BY role <> 'inbox', id";
-	Ok(Folder::find_by_statement(super::stmt(sql, vals![account]))
-		.all(db)
-		.await?)
+	Ok(())
 }
 
 #[derive(Default)]
@@ -414,7 +447,14 @@ pub async fn pending(db: &impl ConnectionTrait, account: i64) -> Result<bool> {
 	Ok(scalar(db, sql, vals![account]).await? > 0)
 }
 
-async fn sync_folder(db: &Db, a: &Account, s: &mut Imap, f: &Folder, caps: &Caps) -> Result<()> {
+async fn sync_folder(
+	db: &Db,
+	a: &Account,
+	s: &mut Imap,
+	f: &Folder,
+	caps: &Caps,
+	full: bool,
+) -> Result<bool> {
 	let mb = if caps.condstore {
 		t(s.select_condstore(&f.path)).await?
 	} else {
@@ -422,8 +462,12 @@ async fn sync_folder(db: &Db, a: &Account, s: &mut Imap, f: &Folder, caps: &Caps
 	};
 	let validity = i64::from(mb.uid_validity.unwrap_or(0));
 	let (mut uidnext, mut modseq) = (f.uidnext, f.modseq);
+	let mut removed = false;
 	if f.uidvalidity != Some(validity) {
-		exec(db, "DELETE FROM locations WHERE folder_id = ?", vals![f.id]).await?;
+		removed = exec(db, "DELETE FROM locations WHERE folder_id = ?", vals![f.id])
+			.await?
+			.rows_affected()
+			> 0;
 		(uidnext, modseq) = (0, None);
 	}
 	let waiting = pending(db, a.id).await?;
@@ -463,6 +507,7 @@ async fn sync_folder(db: &Db, a: &Account, s: &mut Imap, f: &Folder, caps: &Caps
 			new = all.difference(&known).copied().collect();
 		}
 	}
+	removed |= !gone.is_empty();
 	for uid in gone {
 		exec(
 			db,
@@ -470,6 +515,9 @@ async fn sync_folder(db: &Db, a: &Account, s: &mut Imap, f: &Folder, caps: &Caps
 			vals![f.id, uid],
 		)
 		.await?;
+	}
+	if removed {
+		changed();
 	}
 	new.sort_unstable_by(|a, b| b.cmp(a)); // newest first, so a large initial sync fills the list from the top
 	let notify = uidnext > 0 && f.role.as_deref() == Some("inbox");
@@ -492,7 +540,8 @@ async fn sync_folder(db: &Db, a: &Account, s: &mut Imap, f: &Folder, caps: &Caps
 				.await?
 			}
 		}
-		_ if !caps.condstore && uidnext > 0 && mb.exists <= 20_000 => {
+		// A fallback poll discovers new mail without downloading every old flag each minute.
+		_ if full && !caps.condstore && uidnext > 0 && mb.exists <= 20_000 => {
 			fetch(s, "UID FETCH 1:* (UID FLAGS)").await?
 		}
 		_ => vec![],
@@ -524,7 +573,7 @@ async fn sync_folder(db: &Db, a: &Account, s: &mut Imap, f: &Folder, caps: &Caps
 		],
 	)
 	.await?;
-	Ok(())
+	Ok(removed)
 }
 
 fn flags(flags: &[String]) -> (bool, bool) {
@@ -587,12 +636,33 @@ async fn fetch_batch(
 		if new && u64::from(it.size) <= eager && it.date >= cutoff {
 			wanted.push((it.uid, id, u64::from(it.size)));
 		}
-		if new && notify && unread {
+		// The UID is new to Inbox even if All Mail or Sent already supplied the message.
+		if notify && unread {
 			fresh.push(id);
 		}
 	}
 	txn.commit().await?;
-	let mut rest = wanted.as_slice();
+	if !items.is_empty() {
+		tracing::debug!(account = a.id, count = items.len(), "IMAP headers saved");
+		changed();
+	}
+	// Only full notifications need the body preview. A failed body fetch must not skip them.
+	if settings().ntfy_content != "full" {
+		for id in fresh.drain(..) {
+			notify_new(db, a, id).await;
+		}
+	}
+	// Eager caching is optional. Keep a stalled download from blocking message discovery
+	// for as long as an on-demand body request. A timed-out session is discarded by syncer.
+	let result = within(INBOX_CHECK, cache_bodies(db, s, &wanted)).await;
+	for id in fresh {
+		notify_new(db, a, id).await;
+	}
+	result
+}
+
+async fn cache_bodies(db: &Db, s: &mut Imap, wanted: &[(u32, i64, u64)]) -> Result<()> {
+	let mut rest = wanted;
 	while !rest.is_empty() {
 		let (mut n, mut bytes) = (0, 0);
 		while n < rest.len() && (n == 0 || bytes + rest[n].2 <= BODY_CHUNK) {
@@ -611,10 +681,7 @@ async fn fetch_batch(
 			}
 		}
 		txn.commit().await?;
-	}
-	changed();
-	for id in fresh {
-		notify_new(db, a, id).await;
+		changed();
 	}
 	Ok(())
 }
@@ -628,7 +695,7 @@ async fn apply_ops(db: &Db, account: i64, s: &mut Imap, caps: &Caps) -> Result<(
 			t(s.select(&path)).await?;
 			selected = path;
 		}
-		let result: std::result::Result<(), ImapError> = async {
+		let result = timeout(COMMAND_TIMEOUT, async {
 			match text(&op, "op").as_str() {
 				"flag" => {
 					let (sign, flag) = arg.split_at(1);
@@ -650,8 +717,9 @@ async fn apply_ops(db: &Db, account: i64, s: &mut Imap, caps: &Caps) -> Result<(
 					expunge(s, &uid, caps).await
 				}
 			}
-		}
-		.await;
+		})
+		.await
+		.map_err(|_| Error::string("mailbox change timed out"))?;
 		match result {
 			Ok(()) => {}
 			// the server refused (the message is already gone, say), so drop it and let sync
@@ -718,16 +786,25 @@ pub async fn append_sent(db: &Db, account_id: i64, raw: &[u8]) -> Result<()> {
 	Ok(())
 }
 
+// Claim once, and check that the message is still unread and in Inbox after any preview work.
+async fn claim_notification(db: &Db, id: i64, cutoff: i64) -> Result<bool> {
+	let sql = "UPDATE messages SET notified = 1 WHERE id = ? AND notified = 0 AND unread = 1 AND date > ? \
+		AND EXISTS (SELECT 1 FROM locations l JOIN folders f ON f.id = l.folder_id \
+		WHERE l.message_id = messages.id AND l.uid > 0 AND f.role = 'inbox')";
+	Ok(exec(db, sql, vals![id, cutoff]).await?.rows_affected() > 0)
+}
+
 async fn notify_new(db: &Db, a: &Account, id: i64) {
 	let st = settings();
 	if st.ntfy_topic.is_empty() || a.notify == 0 {
 		return;
 	}
-	// claiming the message first means reconnects and restarts never notify twice
-	let sql = "UPDATE messages SET notified = 1 WHERE id = ? AND notified = 0 AND date > ?";
-	let Ok(claimed) = exec(db, sql, vals![id, now() - 86_400_000]).await else {
+	if !matches!(
+		claim_notification(db, id, now() - 86_400_000).await,
+		Ok(true)
+	) {
 		return;
-	};
+	}
 	let Ok(m) = row(
 		db,
 		"SELECT from_name, from_email, subject, snippet FROM messages WHERE id = ?",
@@ -737,9 +814,6 @@ async fn notify_new(db: &Db, a: &Account, id: i64) {
 	else {
 		return;
 	};
-	if claimed.rows_affected() == 0 {
-		return;
-	}
 	let sender = Some(text(&m, "from_name"))
 		.filter(|n| !n.is_empty())
 		.unwrap_or_else(|| text(&m, "from_email"));
@@ -778,14 +852,18 @@ async fn notify_new(db: &Db, a: &Account, id: i64) {
 	if !st.ntfy_token.is_empty() {
 		request = request.bearer_auth(&st.ntfy_token);
 	}
-	let (db, mark_read) = (db.clone(), a.notify == 2);
+	let (db, account_id, mark_read) = (db.clone(), a.id, a.notify == 2);
 	tokio::spawn(async move {
 		match request
 			.send()
 			.await
 			.and_then(reqwest::Response::error_for_status)
 		{
-			Ok(_) if mark_read => {
+			Ok(_) => {
+				tracing::debug!(account = account_id, "ntfy accepted notification");
+				if !mark_read {
+					return;
+				}
 				let read = mail::Action {
 					ids: vec![id],
 					unread: Some(false),
@@ -797,8 +875,61 @@ async fn notify_new(db: &Db, a: &Account, id: i64) {
 					tracing::warn!("marking notified message {id} as read failed: {e}");
 				}
 			}
-			Ok(_) => {}
-			Err(e) => tracing::warn!("ntfy notification failed: {e}"),
+			Err(e) => tracing::warn!(account = account_id, "ntfy notification failed: {e}"),
 		}
 	});
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[tokio::test(start_paused = true)]
+	async fn inbox_push_does_not_wait_for_poll() {
+		let wake = Notify::new();
+		let start = Instant::now();
+		wake.notify_one();
+		assert!(wait_for_check(start + FULL_CHECK, &wake).await);
+		assert_eq!(start.elapsed(), Duration::ZERO);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn missed_push_falls_back_to_periodic_inbox_check() {
+		let wake = Notify::new();
+		let start = Instant::now();
+		assert!(!wait_for_check(start + FULL_CHECK, &wake).await);
+		assert_eq!(start.elapsed(), INBOX_CHECK);
+	}
+
+	#[tokio::test]
+	async fn notification_requires_current_unread_inbox_membership_and_claims_once() -> Result<()> {
+		use sea_orm_migration::MigratorTrait;
+
+		let db = sea_orm::Database::connect("sqlite::memory:").await?;
+		crate::migration::Migrator::up(&db, None).await?;
+		db.execute_unprepared("INSERT INTO accounts (id, email, username, password, host) VALUES (1, '', '', '', '');
+			INSERT INTO folders (id, account_id, path, role) VALUES (1, 1, 'All Mail', 'all'), (2, 1, 'INBOX', 'inbox');
+			INSERT INTO messages (id, account_id, key, thread, date, unread) VALUES (1, 1, 'r:1', 'r:1', 1, 1);
+			INSERT INTO locations (folder_id, uid, message_id) VALUES (1, 10, 1);").await?;
+		assert!(!claim_notification(&db, 1, 0).await?);
+		db.execute_unprepared(
+			"INSERT INTO locations (folder_id, uid, message_id) VALUES (2, 20, 1);
+			UPDATE messages SET unread = 0 WHERE id = 1;",
+		)
+		.await?;
+		assert!(!claim_notification(&db, 1, 0).await?);
+		db.execute_unprepared("UPDATE messages SET unread = 1 WHERE id = 1")
+			.await?;
+		assert!(claim_notification(&db, 1, 0).await?);
+		assert!(!claim_notification(&db, 1, 0).await?);
+		Ok(())
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn full_check_deadline_takes_priority_over_inbox_poll() {
+		let start = Instant::now();
+		let delay = INBOX_CHECK / 2;
+		assert!(wait_for_check(start + delay, &Notify::new()).await);
+		assert_eq!(start.elapsed(), delay);
+	}
 }
