@@ -1,5 +1,4 @@
 .pnpm-store/
 ghcr.token
 
-.claude/
-.agents
+.pi/
